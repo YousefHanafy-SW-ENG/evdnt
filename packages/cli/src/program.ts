@@ -1,5 +1,6 @@
 import { Argument, Command, InvalidArgumentError, Option } from 'commander';
 import pkg from '../package.json';
+import { runEvdnt } from './run';
 
 function stub(name: string, step: number) {
   return () => {
@@ -38,13 +39,13 @@ export function createProgram({ showExtras = false } = {}): Command {
       },
     })
     .addOption(
-      new Option('--days <n>', 'redo a fixed number of past days')
+      new Option('--days <n>', 'go over a fixed number of past days again')
         .argParser(parseDays)
         .hideHelp(!showExtras),
     )
     .addOption(new Option('--no-open', 'do not open the browser').hideHelp(!showExtras))
     .addOption(new Option('--all', 'with --help, also show the extras').hideHelp(!showExtras))
-    .action(stub('evdnt', 6));
+    .action((options: { days?: number }) => runEvdnt(options));
 
   const mainCommands = [
     program

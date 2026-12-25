@@ -28,14 +28,10 @@ export interface RepoCommits {
 }
 
 /**
- * The user's commits in a folder's repo, on every local branch, without merges. The user is git's
- * `user.email` plus `extraEmails`, such as GitHub's private noreply address. Returns undefined if the folder is missing or not in a git repo; throws a GitError if git itself does not work.
+ * The key of the repo a folder is in. Returns undefined if the folder is missing or not in a git
+ * repo; throws a GitError if git itself does not work.
  */
-export async function readCommits(
-  folder: string,
-  window: TimeWindow,
-  extraEmails: string[] = [],
-): Promise<RepoCommits | undefined> {
+export async function findRepoKey(folder: string): Promise<string | undefined> {
   const isFolder = await stat(folder).then(
     (s) => s.isDirectory(),
     () => false,
@@ -51,7 +47,21 @@ export async function readCommits(
     throw error;
   }
 
-  const repoKey = (await remoteKey(folder)) ?? (await folderKey(resolve(folder, gitDir)));
+  return (await remoteKey(folder)) ?? (await folderKey(resolve(folder, gitDir)));
+}
+
+/**
+ * The user's commits in a folder's repo, on every local branch, without merges. The user is git's
+ * `user.email` plus `extraEmails`, such as GitHub's private noreply address. Returns undefined and
+ * throws like `findRepoKey`.
+ */
+export async function readCommits(
+  folder: string,
+  window: TimeWindow,
+  extraEmails: string[] = [],
+): Promise<RepoCommits | undefined> {
+  const repoKey = await findRepoKey(folder);
+  if (!repoKey) return undefined;
   const ownEmail = await optional(folder, ['config', '--get', 'user.email']);
   const emails = new Set(
     [ownEmail, ...extraEmails].map((e) => e.trim().toLowerCase()).filter(Boolean),

@@ -7,5 +7,8 @@ export default defineConfig({
   target: 'node22',
   dts: true,
   clean: true,
-  onSuccess: () => cp('src/db/migrations', 'dist/migrations', { recursive: true }),
+  onSuccess: async () => {
+    await cp('src/db/migrations', 'dist/migrations', { recursive: true });
+    await cp('prompts', 'dist/prompts', { recursive: true });
+  },
 });

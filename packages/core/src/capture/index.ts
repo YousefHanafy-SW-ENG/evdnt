@@ -23,7 +23,10 @@ export async function captureSessions(
   const byCwd = new Map<string, CapturedSession[]>();
   const capture: Capture = { projects: [], brokenLines: 0, unreadable: [] };
   for (const source of sources) {
-    const { sessions, brokenLines, unreadable } = await source.listSessions(window);
+    const { sessions, brokenLines, unreadable } = await source
+      .listSessions(window)
+      // One tool that cannot be read must not stop the others.
+      .catch(() => ({ sessions: [], brokenLines: 0, unreadable: [`all ${source.tool} sessions`] }));
     capture.brokenLines += brokenLines;
     capture.unreadable.push(...unreadable);
     for (const session of sessions) {

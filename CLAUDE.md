@@ -29,7 +29,7 @@ tsup builds core, cli and server; Vite builds web. Add each dependency in the st
 - **No secrets stored.** Redact keys, tokens, JWTs, private keys, `.env` values, emails and phone numbers before anything is saved. Fixtures must be redacted too.
 - **Numbers are computed in code,** never by the AI: time, commit counts, prompt counts. Prompts must never invent numbers.
 - **Raw data stays raw.** Never edit `sessions` or `commits`. Never overwrite a field listed in `edited_fields`, or an edited report without confirmation.
-- **Validate AI replies with Zod.** Retry once, then save a stats-only entry.
+- **Validate AI replies with Zod.** Retry once, then save a stats-only entry and mark the day unfinished.
 - **evdnt never logs itself.** Run AI CLIs from `~/.evdnt/ai` and ignore sessions from that folder.
 - **Run by hand.** No hooks and no background process.
 - **Re-runs are safe.** The same day twice must not create duplicates. Days follow the laptop's local time zone.

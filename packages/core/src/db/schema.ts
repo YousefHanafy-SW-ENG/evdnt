@@ -48,7 +48,10 @@ export const sessions = sqliteTable(
     startedAt: instant('started_at').notNull(),
     endedAt: instant('ended_at').notNull(),
     promptCount: integer('prompt_count').notNull(),
-    /** Already redacted; never store the original text. */
+    /**
+     * JSON with one part per day, see `daily/session-parts.ts`. Already redacted; never store the
+     * original text.
+     */
     extractText: text('extract_text').notNull(),
   },
   (t) => [uniqueIndex('sessions_source_external_id_unique').on(t.source, t.externalId)],

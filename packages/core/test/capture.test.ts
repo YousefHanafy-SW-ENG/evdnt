@@ -224,3 +224,12 @@ test('days follow local midnight, also when the clocks change', () => {
   expect(hours(dayWindow('2026-03-08'))).toBe(23);
   expect(localDate(new Date('2026-03-03T04:30:00.000Z'))).toBe('2026-03-02');
 });
+
+test('a source that fails is reported and does not stop the others', async () => {
+  addFixture('orders');
+  const broken = source();
+  broken.listSessions = () => Promise.reject(new Error('broken'));
+  const capture = await captureSessions([broken, source()], day1);
+  expect(capture.unreadable).toEqual(['all claude_code sessions']);
+  expect(capture.projects).toHaveLength(1);
+});
