@@ -96,7 +96,7 @@ test('the progress line moves in a terminal', async () => {
 
 test('the dashboard opens after saving, also when the AI fails', async () => {
   const show = vi.fn(async () => {});
-  const user = (isInteractive: boolean) => ({ isInteractive: () => isInteractive, waitForEnter: async () => true });
+  const user = (isInteractive: boolean) => ({ isInteractive: () => isInteractive, ask: async () => '3' });
   const ai = mockAi();
   await runEvdnt({ open: false }, ai, user(true), show);
   await runEvdnt({}, ai, user(false), show);

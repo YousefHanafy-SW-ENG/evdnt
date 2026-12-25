@@ -27,6 +27,7 @@ const newItem = (id: string, title: string): WorkItem => ({
   star: false,
   usedInInterview: false,
   hidden: false,
+  fromCommits: false,
   editedFields: [],
   firstDate: '2026-12-02',
   lastDate: '2026-12-02',
@@ -137,6 +138,14 @@ test('warns before changes are lost', async () => {
   await user.click(await screen.findByRole('button', { name: 'Discard changes' }));
   await waitFor(() => expect(screen.queryByLabelText('Result')).toBeNull());
   expect(patches).toEqual([]);
+});
+
+test('says when an entry comes from commits only', async () => {
+  const [first, ...rest] = items;
+  items = [{ ...first!, fromCommits: true }, ...rest];
+  open();
+  await screen.findByText(/^Written from your git commits/);
+  expect(screen.getAllByText('shop, bug fix, from commits').length).toBeGreaterThan(0);
 });
 
 test('Hide removes the entry, and Undo brings it back', async () => {

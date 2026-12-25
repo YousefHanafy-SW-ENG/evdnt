@@ -1,85 +1,161 @@
 import { createInterface } from 'node:readline';
-import { isFirstRun, previewFirstRun, saveFolders, shortenHome, type AiProvider } from '@evdnt/core';
+import {
+  HISTORY_DAYS,
+  isFirstRun,
+  isHistoryChosen,
+  previewHistory,
+  saveFolders,
+  shortenHome,
+  type AiProvider,
+  type Estimate,
+} from '@evdnt/core';
 import { createProgress } from './progress';
 import { plural } from './text';
 
-/** Reading, summarizing and comparing one project day takes about this long. */
-const SECONDS_PER_DAY = 25;
+/** One AI call takes about this long. */
+const SECONDS_PER_CALL = 13;
 
 export interface Terminal {
-  /** Whether someone can read the message and press Enter. */
+  /** Whether someone can read the message and answer. */
   isInteractive(): boolean;
-  /** Resolves to false after Ctrl+C or any other answer. */
-  waitForEnter(question: string): Promise<boolean>;
+  /** Resolves to undefined after Ctrl+C. */
+  ask(question: string): Promise<string | undefined>;
 }
 
 export const terminal: Terminal = {
   isInteractive: () => Boolean(process.stdin.isTTY && process.stdout.isTTY),
-  waitForEnter: (question) =>
+  ask: (question) =>
     new Promise((resolve) => {
       const input = createInterface({ input: process.stdin, output: process.stdout });
-      const finish = (answer: boolean) => {
+      const finish = (answer: string | undefined) => {
         resolve(answer);
         input.close();
       };
-      input.on('SIGINT', () => finish(false));
-      input.on('close', () => finish(false));
-      input.question(question, (text) => finish(/^\s*(y|yes)?\s*$/i.test(text)));
+      input.on('SIGINT', () => finish(undefined));
+      input.on('close', () => finish(undefined));
+      input.question(question, (text) => finish(text.trim()));
     }),
 };
 
+const CHOICES = [
+  { days: HISTORY_DAYS, name: 'The full year' },
+  { days: 30, name: 'The last 30 days' },
+  { days: 7, name: 'The last 7 days' },
+];
+
+export interface Start {
+  /** The answer, in days. Not set when there was nothing to ask. */
+  history?: number;
+  /** Replaced by `history` in the first run. */
+  days?: number;
+}
+
 /**
- * The only question evdnt asks, once per laptop: what it found, and who will read it. Returns
- * whether to go on. Until the answer, nothing is saved or sent.
+ * The only question evdnt asks, once per laptop: how far back to go, after showing what there is and
+ * who will read it. A log from before this question gets it once too. Returns undefined to stop.
+ * Until the answer, nothing is saved or sent.
  */
-export async function confirmFirstRun(
+export async function confirmStart(
   { days, yes }: { days?: number; yes: boolean },
   provider: AiProvider,
   user: Terminal,
-): Promise<boolean> {
-  if (!(await isFirstRun())) return true;
+): Promise<Start | undefined> {
+  const isFirst = await isFirstRun();
+  if (!isFirst) {
+    // A script goes on as always; the question waits for someone who can answer it.
+    const canAsk = yes || user.isInteractive();
+    if (days || !canAsk || (await isHistoryChosen())) return { days };
+  }
 
   const progress = createProgress();
   progress.show('Looking for your work');
-  const [found, ai] = await Promise.all([previewFirstRun(days), provider.check()]).finally(() =>
-    progress.stop(),
+  const [found, ai] = await Promise.all([previewHistory(Math.max(days ?? 0, HISTORY_DAYS)), provider.check()]).finally(
+    () => progress.stop(),
   );
   if (found.folders.length === 0) {
+    // With a log, the run itself says that the folder is missing.
+    if (!isFirst) return { days };
     const places = found.searched.map(shortenHome).join(' or ');
     throw new Error(
       `No Claude Code sessions found in ${places}. Use Claude Code first, or add its folder with: evdnt folder <path> <label>`,
     );
   }
+  const all = found.estimate(days ?? HISTORY_DAYS);
+  if (!isFirst && all.projectDays + all.months === 0) return { history: HISTORY_DAYS };
 
-  const period = found.days === 1 ? 'today' : `the last ${found.days} days`;
   const folders = found.folders.map((f) => shortenHome(f.path)).join(', ');
-  console.log(`Found ${plural(found.projects, 'project')} from ${period}, from Claude Code (${folders}).`);
-  if (ai.status === 'not_installed' || ai.status === 'not_signed_in') {
+  const missing = isFirst ? '' : ' with work that is not in your log yet';
+  console.log(`Found ${plural(all.projects, 'project')}${missing}, from Claude Code (${folders}).`);
+  const fromCommits = all.months > 0 ? ' Time without sessions is filled in from your git commits.' : '';
+  if (found.oldestSession) console.log(`The oldest session is from ${found.oldestSession}.${fromCommits}`);
+  const hasAi = ai.status !== 'not_installed' && ai.status !== 'not_signed_in';
+  if (hasAi) {
+    console.log(`Secrets are removed, then your own ${provider.name} reads the text and writes the summaries.`);
+  } else {
     const what = ai.status === 'not_installed' ? 'No AI found' : `${provider.name} is not signed in`;
     console.log(`${what}, so evdnt saves only stats for now, with secrets removed. This takes a few seconds.`);
     console.log(`To get summaries: ${ai.fix} The next evdnt then lets your own ${provider.name} write them.`);
-  } else {
-    console.log(`Secrets are removed, then your own ${provider.name} reads the text and writes the summaries.`);
-    console.log(`This takes ${estimate(found.projectDays)}.`);
   }
+  if (!isFirst) console.log('Days that are in your log stay as they are.');
 
+  const choices = days ? [{ days, name: days === 1 ? 'Today' : `The last ${days} days` }] : CHOICES;
+  console.log('');
+  for (const [i, choice] of choices.entries()) {
+    const number = days ? '' : `${i + 1}  `;
+    console.log(`  ${number}${choice.name.padEnd(18)} ${estimateText(found.estimate(choice.days), hasAi)}`);
+  }
+  console.log('\nThe newest days come first, then evdnt goes back in time. You can stop with Ctrl+C at any moment; the next evdnt continues.');
+
+  let history = choices[0]!.days;
   if (!yes) {
     if (!user.isInteractive()) {
       throw new Error(
-        'Stopped, because there is no terminal to press Enter in. Nothing was saved or sent. To start anyway: evdnt --yes',
+        'Stopped, because there is no terminal to answer in. Nothing was saved or sent. To start anyway: evdnt --yes',
       );
     }
-    if (!(await user.waitForEnter('\nPress Enter to start, or Ctrl+C to stop. '))) {
+    const answer = await choose(user, choices);
+    if (!answer) {
       console.log('\nStopped. Nothing was saved or sent.');
       process.exitCode = 130;
-      return false;
+      return undefined;
     }
+    history = answer;
+    if (!days && history < HISTORY_DAYS) console.log(`To add the rest later: evdnt --days ${HISTORY_DAYS}`);
   }
-  await saveFolders(found.folders);
-  return true;
+  if (isFirst) await saveFolders(found.folders);
+  return { history };
 }
 
-export function estimate(projectDays: number): string {
-  const minutes = Math.ceil((projectDays * SECONDS_PER_DAY) / 60);
-  return minutes <= 1 ? 'about a minute' : `about ${minutes} minutes`;
+async function choose(user: Terminal, choices: { days: number }[]): Promise<number | undefined> {
+  const question =
+    choices.length > 1
+      ? '\nPress Enter for the full year, or type 2 or 3 and press Enter. Ctrl+C stops. '
+      : '\nPress Enter to start, or Ctrl+C to stop. ';
+  for (;;) {
+    const answer = await user.ask(question);
+    if (answer === undefined) return undefined;
+    if (answer === '' || (choices.length === 1 && /^y(es)?$/i.test(answer))) return choices[0]!.days;
+    const choice = /^\d$/.test(answer) ? choices[Number(answer) - 1] : undefined;
+    if (choice) return choice.days;
+    if (choices.length === 1) return undefined;
+  }
+}
+
+/** `154 project days, 8 months from commits, about 320 AI calls, about 1 hour 10 minutes` */
+export function estimateText({ projectDays, months, aiCalls }: Estimate, hasAi = true): string {
+  if (projectDays + months === 0) return 'nothing to add';
+  const parts = projectDays > 0 ? [plural(projectDays, 'project day')] : [];
+  if (months > 0) parts.push(`${plural(months, 'month')} from commits`);
+  if (hasAi) parts.push(`about ${plural(aiCalls, 'AI call')}`, roughTime(aiCalls));
+  return parts.join(', ');
+}
+
+export function roughTime(aiCalls: number): string {
+  const minutes = Math.ceil((aiCalls * SECONDS_PER_CALL) / 60);
+  if (minutes <= 1) return 'about a minute';
+  if (minutes < 60) return `about ${minutes} minutes`;
+  // Nobody needs the exact minute of a run that takes hours.
+  const tens = Math.round(minutes / 10) * 10;
+  const rest = tens % 60;
+  return `about ${plural(Math.floor(tens / 60), 'hour')}${rest > 0 ? ` ${rest} minutes` : ''}`;
 }

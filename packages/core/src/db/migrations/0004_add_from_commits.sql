@@ -1,0 +1,1 @@
+ALTER TABLE `work_items` ADD `from_commits` integer DEFAULT false NOT NULL;

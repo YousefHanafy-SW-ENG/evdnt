@@ -19,6 +19,8 @@ interface DueOptions {
   today: string;
   /** Everything could be read, so there is no more work to wait for. */
   isComplete: boolean;
+  /** This day still waits for its text, and so can all days before it. Their reports come later. */
+  waitingSince?: string;
   onEvent: (event: ReportEvent) => void;
 }
 
@@ -27,10 +29,10 @@ interface DueOptions {
  * written. A failure never stops the run.
  */
 export async function writeDueReports(db: Database, provider: AiProvider, options: DueOptions): Promise<number> {
-  const { today, onEvent } = options;
+  const { today, waitingSince, onEvent } = options;
   const finished = REPORT_PERIODS.map((period): ReportTarget => {
     return { period, start: previousStart({ period, start: periodStart(period, today) }) };
-  });
+  }).filter(({ start }) => !waitingSince || start > waitingSince);
   let written = 0;
   const attempt = async (target: ReportTarget): Promise<boolean> => {
     const name = periodName(target);

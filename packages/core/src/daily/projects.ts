@@ -9,12 +9,12 @@ import { findRepo, GitError, readHistory, type Repo } from '../git/index';
 import { redact } from '../redact/index';
 import { commitKey } from './inputs';
 import { joinProjects } from './join';
-import { deleteMeta, getMeta, metaKeys, setMeta } from './meta';
+import { deleteMeta, getMeta, listMeta, metaKeys, setMeta } from './meta';
 
 export type Project = typeof projects.$inferSelect;
 
 /** Where a session's work belongs. */
-interface Place {
+export interface Place {
   repoKey: string;
   name: string;
   /** A folder inside the repo, if there is one. */
@@ -128,6 +128,13 @@ export class ProjectFinder {
     return project;
   }
 
+  /** Adds the folders of the repos that evdnt knows from earlier runs. */
+  async addKnownFolders(): Promise<void> {
+    for (const { folder, project } of await listKnownRepos(this.#db, this.#onGitError)) {
+      this.folders.set(project.id, (this.folders.get(project.id) ?? new Set()).add(folder));
+    }
+  }
+
   /** The project of a place. A repo that evdnt knows keeps its project when its address changes. */
   async #identify({ repoKey, name, folder, root }: Place): Promise<Project> {
     const byAddress = await this.#byKey(repoKey);
@@ -210,6 +217,32 @@ export class ProjectFinder {
   async #create(repoKey: string, name: string): Promise<Project> {
     return (await this.#db.insert(projects).values({ repoKey, name }).returning())[0]!;
   }
+}
+
+/** The folders of repos from earlier runs that still hold the same repo. Changes nothing. */
+export async function listKnownRepos(
+  db: Database,
+  onGitError: (message: string) => void = () => {},
+): Promise<{ folder: string; project: Project }[]> {
+  const known: { folder: string; project: Project }[] = [];
+  const prefix = metaKeys.repoFolder('');
+  for (const [key, value] of await listMeta(db, prefix)) {
+    const folder = key.slice(prefix.length);
+    const { projectId, repoKey } = JSON.parse(value) as KnownFolder;
+    const [project] = await db.select().from(projects).where(eq(projects.id, projectId));
+    if (!project) continue;
+    try {
+      const repo = await findRepo(folder);
+      if (!repo) continue;
+      // Another repo can be in this folder by now.
+      const isSame = repo.key === repoKey || (await compareHistory(db, project, folder)) === 'same';
+      if (isSame) known.push({ folder, project });
+    } catch (error) {
+      if (!(error instanceof GitError)) throw error;
+      onGitError(error.message);
+    }
+  }
+  return known;
 }
 
 /**

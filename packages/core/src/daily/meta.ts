@@ -8,6 +8,8 @@ export type Reader = Database | Transaction;
 export const metaKeys = {
   /** When the last complete run on this laptop started, for one session folder. */
   lastRun: (machine: string, folder: string) => `last_run_at:${machine}:${folder}`,
+  /** How far back evdnt goes on this laptop, see `History`. */
+  history: (machine: string) => `history:${machine}`,
   /** Hash of the work a finished project day was written from. */
   saved: (date: string, projectId: string) => `saved:${date}:${projectId}`,
   /** Why a project day has no up-to-date text yet. */

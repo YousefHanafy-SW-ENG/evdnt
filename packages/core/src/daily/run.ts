@@ -2,16 +2,14 @@ import { eq } from 'drizzle-orm';
 import { matchItems, summarizeDay, type AiProvider, type FailureCause, type SummaryResult } from '../ai/index';
 import {
   addDays,
-  captureSessions,
+  captureDays,
   ClaudeCodeSource,
-  datesBetween,
   dayWindow,
   localDate,
-  type CapturedSession,
 } from '../capture/index';
 import { protectConfig, readConfig, type Config } from '../config';
 import { openDatabase, type Database } from '../db/client';
-import { projects } from '../db/schema';
+import { commits as commitsTable, projects, workItems } from '../db/schema';
 import {
   findUnlistedEmails,
   GitError,
@@ -21,38 +19,51 @@ import {
 } from '../git/index';
 import { expandHome } from '../home';
 import { redact } from '../redact/index';
-import { findChangedDays, type DayInput, type SessionOfDay } from './inputs';
-import { itemsBeforeDay, toText } from './items';
+import { getHistory, groupByMonth, HISTORY_DAYS, setHistory, writeMonth, type CommitMonth, type History } from './history';
+import { commitKey, findChangedDays, type DayInput, type SessionOfDay } from './inputs';
+import { isTouched, itemsBeforeDay, toText } from './items';
 import { acquireRunLock } from './lock';
 import { machineName } from './machine';
 import { getMeta, listMeta, metaKeys, setMeta } from './meta';
 import { writeDueReports, type ReportEvent } from '../reports/due';
 import { ProjectFinder } from './projects';
 import { oneLine, reasonOf } from './reason';
-import { saveDay, type DayText, type SavedItem } from './save';
+import { saveDay, saveMonth, type DayText, type SavedItem } from './save';
 
-/** Days covered when there is no last run. */
+/** The newest days. They come first, and without a last run they are what a run covers. */
 export const FIRST_RUN_DAYS = 7;
 /** Entries this close to a day are compared with its new entries. */
-const MERGE_DAYS = 30;
+export const MERGE_DAYS = 30;
+/** Shown for a day that is saved but not written yet. */
+const WAITING = 'evdnt writes the newest days first and has not reached this one.';
 
 export type DailyEvent =
   | { type: 'progress'; text: string }
   | { type: 'warning'; text: string }
   /** One project day was saved. `unfinished` says why it has no new text. */
   | { type: 'day'; date: string; project: string; items: SavedItem[]; unfinished?: string }
+  /** One month of a project was written from its commits. `unfinished` says why not. */
+  | { type: 'month'; month: string; project: string; items: SavedItem[]; unfinished?: string }
+  /** The newest week is saved, and the run goes on with older days. */
+  | { type: 'ready' }
   | ReportEvent;
 
 export interface DailyOptions {
   provider: AiProvider;
   /** Covers this many past days, today included, instead of the days since the last run. */
   days?: number;
+  /** The answer to how far back the log should go, in days. Remembered, and only used once. */
+  history?: number;
   onEvent?: (event: DailyEvent) => void;
 }
 
 export interface DailyResult {
   finished: number;
   unfinished: number;
+  /** Months written from commits only. */
+  months: number;
+  /** Older project days and months left for the next run. */
+  waiting: number;
   /** Reports written in this run. */
   reports: number;
   /** Why the AI could not be asked at all, or not anymore. */
@@ -114,39 +125,34 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
   const lastRuns = await Promise.all(
     folders.map((f) => getMeta(db, metaKeys.lastRun(machine, f.path))),
   );
-  const starts = lastRuns.map((value) =>
-    value ? localDate(new Date(value)) : addDays(today, 1 - FIRST_RUN_DAYS),
-  );
-  const neededStart = starts.sort()[0] ?? today;
-  const start = options.days ? addDays(today, 1 - options.days) : neededStart;
-  const unfinishedDates = [...(await listMeta(db, 'unfinished:')).keys()].map((k) => k.split(':')[1]!);
+  const saved = await getHistory(db, machine);
+  const window = chooseDays(today, lastRuns, saved, options);
+  const { start, neededStart, recentStart, oldStart, history } = window;
+  // Remembered before the work starts, so that a run that is stopped is never asked for again.
+  if (history && JSON.stringify(history) !== JSON.stringify(saved)) await setHistory(db, machine, history);
+  const unfinishedDates = new Set([...(await listMeta(db, 'unfinished:')).keys()].map((k) => k.split(':')[1]!));
+  const firstDate = [start, ...(oldStart ? [oldStart] : []), ...unfinishedDates].sort()[0]!;
   const isWanted = (date: string) =>
-    (date >= start && date <= today) || unfinishedDates.includes(date);
-  const firstDate = [start, ...unfinishedDates].sort()[0]!;
+    (date >= (oldStart ?? start) && date <= today) || unfinishedDates.has(date);
+  /** Before evdnt was used, or gone over again with `--days`. */
+  const isOld = (date: string) =>
+    date < recentStart &&
+    ((oldStart !== undefined && date >= oldStart) ||
+      (history !== undefined && date >= history.from && date <= history.to));
   const wholeWindow = { start: dayWindow(firstDate).start, end: dayWindow(today).end };
 
-  // Read the sessions of each day. The first look only finds out which days have any.
-  const whole = await captureSessions([claudeCode], wholeWindow);
-  for (const path of whole.unreadable) warnUnread(`Skipped, could not read: ${path}`);
-  if (whole.brokenLines > 0) warn(`Skipped ${whole.brokenLines} broken lines in session files.`);
-  const activeDates = new Set(unfinishedDates);
-  for (const { startedAt: from, endedAt: to } of whole.projects.flatMap((p) => p.sessions)) {
-    datesBetween(from, to).filter(isWanted).forEach((date) => activeDates.add(date));
-  }
+  const capture = await captureDays([claudeCode], wholeWindow);
+  for (const path of capture.unreadable) warnUnread(`Skipped, could not read: ${path}`);
+  if (capture.brokenLines > 0) warn(`Skipped ${capture.brokenLines} broken lines in session files.`);
+  const activeDates = new Set([...unfinishedDates, ...[...capture.days.keys()].filter(isWanted)]);
   const finder = new ProjectFinder(db, warnUnread, ({ name }) =>
     warn(`${name} was listed as two projects. They are the same repo, so evdnt joined them.`),
   );
-  const capturesByDate = new Map<string, CapturedSession[]>();
-  for (const date of activeDates) {
-    const capture = await captureSessions([claudeCode], dayWindow(date));
-    for (const path of capture.unreadable) warnUnread(`Skipped, could not read: ${path}`);
-    const list = capture.projects.flatMap((p) => p.sessions);
-    // All of them first, because each one can join two projects.
-    for (const session of list) await finder.find(session);
-    capturesByDate.set(date, list);
-  }
+  const capturedDays = [...activeDates].sort().map((date) => [date, capture.days.get(date) ?? []] as const);
+  // All of them first, because each one can join two projects.
+  for (const session of capturedDays.flatMap(([, list]) => list)) await finder.find(session);
   const sessionsByDate = new Map<string, SessionOfDay[]>();
-  for (const [date, captured] of capturesByDate) {
+  for (const [date, captured] of capturedDays) {
     const list: SessionOfDay[] = [];
     for (const session of captured) {
       const project = await finder.find(session);
@@ -157,6 +163,7 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
   }
 
   progress('Reading git commits');
+  if (oldStart) await finder.addKnownFolders();
   const visibleRows = await db.select().from(projects).where(eq(projects.hidden, false));
   const visible = new Map(visibleRows.map((p) => [p.id, p]));
   const commitsByProject = new Map<string, Commit[]>();
@@ -182,32 +189,67 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
     );
   }
 
-  // Oldest first, so that later days can continue the entries of earlier ones.
   const dates = new Set(activeDates);
   for (const { committedAt } of [...commitsByProject.values()].flat()) {
     if (isWanted(localDate(committedAt))) dates.add(localDate(committedAt));
   }
-  const inputs: DayInput[] = [];
+  // The new days are written oldest first, so that later days can continue the entries of earlier ones.
+  const recent: DayInput[] = [];
+  const old: DayInput[] = [];
   for (const date of [...dates].sort()) {
     const captured = sessionsByDate.get(date) ?? [];
-    inputs.push(...(await findChangedDays(db, date, captured, commitsByProject, visible)));
+    for (const input of await findChangedDays(db, date, captured, commitsByProject, visible)) {
+      if (!isOld(date)) {
+        recent.push(input);
+        continue;
+      }
+      const isNew = input.savedHash === undefined;
+      // A saved day is only written again for `--days`. New days with only commits become months.
+      const isDue = input.isUnfinished || (isNew ? input.sessions.length > 0 : options.days !== undefined);
+      if (isDue) old.push({ ...input, isBackfill: isNew });
+    }
   }
+  const months: CommitMonth[] = [];
+  if (oldStart) {
+    const logged = new Set([
+      ...[...(await listMeta(db, 'saved:')).keys(), ...(await listMeta(db, 'unfinished:')).keys()].map((key) =>
+        key.slice(key.indexOf(':') + 1),
+      ),
+      ...old.map(({ date, project }) => `${date}:${project.id}`),
+    ]);
+    for (const [projectId, list] of commitsByProject) {
+      const rows = await db.select().from(commitsTable).where(eq(commitsTable.projectId, projectId));
+      const known = new Set(rows.map(commitKey));
+      const isLeft = (date: string) => date >= oldStart && date < recentStart && !logged.has(`${date}:${projectId}`);
+      const left = groupByMonth(list.filter((c) => !known.has(commitKey(c))), isLeft);
+      for (const [month, commits] of left) months.push({ project: visible.get(projectId)!, month, commits });
+    }
+  }
+  // Newest first. A month comes after its own days, so that it does not tell their work again.
+  const older: OldJob[] = [
+    ...old.map((input) => ({ date: input.date, input })),
+    ...months.map((month) => ({ date: `${month.month}-00`, month })),
+  ].sort((a, b) => b.date.localeCompare(a.date));
 
-  const result: DailyResult = { finished: 0, unfinished: 0, reports: 0 };
+  const result: DailyResult = { finished: 0, unfinished: 0, months: 0, waiting: 0, reports: 0 };
   /** Set when asking the AI again is pointless in this run. */
   let stopped: string | undefined;
-  for (const [i, input] of inputs.entries()) {
+  const total = recent.length + older.length;
+  let position = 0;
+  const stepOf = (name: string, when: string) => `${name}, ${when} (${++position} of ${total})`;
+  const stopFor = (reason: string, cause: FailureCause) => {
+    stopped = reason;
+    result.aiProblem = cause;
+  };
+  const runDay = async (input: DayInput) => {
     const { project, date } = input;
     const day = { type: 'day', date, project: project.name } as const;
-    const step = `${project.name}, ${date} (${i + 1} of ${inputs.length})`;
+    const step = stepOf(project.name, date);
     try {
       const written = stopped
         ? { unfinished: stopped }
         : await writeText(db, provider, input, (what) => progress(`${step}: ${what}`));
-      if ('stop' in written && written.stop) {
-        stopped = written.unfinished;
-        result.aiProblem = written.stop;
-      }
+      if ('stop' in written && written.stop) stopFor(written.unfinished, written.stop);
       const items = await saveDay(db, input, written, machine);
       if ('unfinished' in written) {
         result.unfinished++;
@@ -223,12 +265,44 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
       result.unfinished++;
       onEvent({ ...day, items: [], unfinished: reason });
     }
+  };
+  let areMonthsDone = true;
+  const runMonth = async (month: CommitMonth) => {
+    const event = { type: 'month', month: month.month, project: month.project.name } as const;
+    progress(`${stepOf(month.project.name, month.month)}: writing from commits`);
+    let unfinished: string;
+    try {
+      const reply = await writeMonth(db, provider, month);
+      if (reply.status === 'ok') {
+        const items = await saveMonth(db, month, reply.data);
+        result.months++;
+        onEvent({ ...event, items });
+        return;
+      }
+      const failure = failed(reply);
+      unfinished = failure.unfinished;
+      if (failure.stop) stopFor(unfinished, failure.stop);
+    } catch (error) {
+      unfinished = reasonOf(error);
+    }
+    areMonthsDone = false;
+    result.waiting++;
+    onEvent({ ...event, items: [], unfinished });
+  };
+
+  // Claude Code can delete the oldest sessions before their turn comes, for example when this run
+  // is stopped and the next one is days later. So their text is saved first.
+  const unsaved = old.filter((input) => input.isBackfill && !input.isUnfinished);
+  if (unsaved.length > 0) progress('Saving the sessions of older days');
+  for (const input of unsaved) {
+    try {
+      await saveDay(db, input, { unfinished: WAITING }, machine);
+    } catch {
+      // Tried again, and reported, when it is written.
+    }
   }
 
-  // After the days, because reports are made from them.
-  if (!stopped) {
-    result.reports = await writeDueReports(db, provider, { today, isComplete: !isIncomplete, onEvent });
-  }
+  for (const input of recent) await runDay(input);
 
   // `--days 2` after a week away must not hide the days before it from the next run.
   if (!isIncomplete && start <= neededStart) {
@@ -236,12 +310,95 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
       await setMeta(db, metaKeys.lastRun(machine, path), startedAt.toISOString());
     }
   }
+  const writeReports = async (waitingSince?: string) => {
+    // After the days, because reports are made from them.
+    if (stopped) return;
+    const due = { today, isComplete: !isIncomplete, waitingSince, onEvent };
+    result.reports += await writeDueReports(db, provider, due);
+  };
+  // Someone who stops the older days every evening still gets the reports of newer weeks.
+  const lastDays = older.map(({ date, month }) => (month ? `${month.month}-31` : date)).sort();
+  if (lastDays.length > 0) await writeReports(lastDays.at(-1));
+
+  // With a log, there is something to look at now. Without one, first write a week of it.
+  const [anyItem] = await db.select({ id: workItems.id }).from(workItems).limit(1);
+  const readyBefore = anyItem || lastDays.length === 0 ? recentStart : addDays(lastDays.at(-1)!, -6);
+  let isReady = false;
+  for (const { date, input, month } of older) {
+    if (!isReady && !stopped && date < readyBefore) {
+      isReady = true;
+      onEvent({ type: 'ready' });
+    }
+    if (stopped && !input) {
+      result.waiting++;
+      areMonthsDone = false;
+    } else if (stopped && input?.isBackfill) {
+      // Its sessions are saved already. One line for all of these is enough.
+      result.waiting++;
+      await setMeta(db, metaKeys.unfinished(input.date, input.project.id), stopped);
+    } else if (input) await runDay(input);
+    else await runMonth(month);
+  }
+  await writeReports();
+
+  const isAllRead = !isIncomplete && areMonthsDone && oldStart !== undefined;
+  if (history && !history.isDone && isAllRead && oldStart <= history.from) {
+    await setHistory(db, machine, { ...history, isDone: true });
+  }
   // Last, so that it is not lost between the entries.
   for (const email of unlistedEmails) {
     const line = unlistedEmailHint(email).join(' ');
     warn(line[0]!.toUpperCase() + line.slice(1));
   }
   return result;
+}
+
+type OldJob =
+  | { date: string; input: DayInput; month?: undefined }
+  | { date: string; input?: undefined; month: CommitMonth };
+
+/** Which days a run covers, and in what order. All are the first day of a range. */
+interface Days {
+  start: string;
+  /** Where a run has to start to leave no gap after the last one. */
+  neededStart: string;
+  /** From here to today comes first. */
+  recentStart: string;
+  /** From here to `recentStart` comes after that. Not set when there is nothing older to do. */
+  oldStart?: string;
+  history?: History;
+}
+
+function chooseDays(
+  today: string,
+  lastRuns: (string | undefined)[],
+  saved: History | undefined,
+  options: Pick<DailyOptions, 'days' | 'history'>,
+): Days {
+  const back = (days: number) => addDays(today, 1 - days);
+  const max = (a: string, b: string) => (a > b ? a : b);
+  const min = (a: string, b: string) => (a < b ? a : b);
+  const week = back(FIRST_RUN_DAYS);
+  const chosen = saved || !options.history ? undefined : back(options.history);
+
+  // A folder that was added later starts with its last week, like a log without any history.
+  const runDates = lastRuns.map((value) => value && localDate(new Date(value)));
+  const isFirst = !runDates.some(Boolean);
+  const fallback = isFirst && saved ? addDays(saved.to, 1) : isFirst && chosen ? max(chosen, week) : week;
+  const neededStart = runDates.map((date) => date || fallback).sort()[0] ?? today;
+
+  let history = saved ?? (chosen ? { from: chosen, to: addDays(neededStart, -1), isDone: false } : undefined);
+  if (!options.days) {
+    const oldStart = history && !history.isDone ? history.from : undefined;
+    return { start: neededStart, neededStart, recentStart: neededStart, oldStart, history };
+  }
+  const start = back(options.days);
+  const recentStart = max(start, min(neededStart, week));
+  // Going back further than before is an answer too, so a run that is stopped is continued.
+  if (history ? start < history.from : options.days >= HISTORY_DAYS) {
+    history = { from: start, to: history?.to ?? addDays(recentStart, -1), isDone: false };
+  }
+  return { start, neededStart, recentStart, oldStart: start, history };
 }
 
 /** `stop` is set when asking the AI again is pointless in this run. */
@@ -268,6 +425,9 @@ async function writeText(
   const recent = kept.filter(
     (item) =>
       !item.hidden &&
+      // These only say what the commits show, and stay marked as such.
+      !item.fromCommits &&
+      !(input.isBackfill && isTouched(item)) &&
       item.lastDate >= addDays(date, -MERGE_DAYS) && item.firstDate <= addDays(date, MERGE_DAYS),
   );
   if (items.length === 0 || recent.length === 0) return { text: { ...summary.data, matches: [] } };
@@ -284,7 +444,7 @@ async function writeText(
   return { text: { ...summary.data, matches } };
 }
 
-function failed(result: Exclude<SummaryResult<unknown>, { status: 'ok' }>): Written {
+function failed(result: Exclude<SummaryResult<unknown>, { status: 'ok' }>): { unfinished: string; stop?: FailureCause } {
   const cause = result.status === 'unavailable' ? result.cause : undefined;
   const isFinal = cause && ['usage_limit', 'not_signed_in', 'not_installed'].includes(cause);
   return { unfinished: oneLine(result.reason), stop: isFinal ? cause : undefined };

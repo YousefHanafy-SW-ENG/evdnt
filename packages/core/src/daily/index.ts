@@ -1,3 +1,4 @@
+export { getHistory, HISTORY_DAYS, isHistoryChosen, type History } from './history';
 export { acquireRunLock } from './lock';
 export { listMeta, metaKeys } from './meta';
 export { reasonOf } from './reason';

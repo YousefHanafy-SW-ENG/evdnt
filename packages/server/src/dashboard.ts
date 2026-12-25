@@ -12,6 +12,8 @@ export interface DashboardOptions {
   webFolder: string;
   /** See `ServerOptions`. */
   ai: AiProvider;
+  /** Shows a line to the user. */
+  print?: (line: string) => void;
   lock?: () => Promise<() => void>;
   port?: number;
   openBrowser?: (url: string) => void;
@@ -22,7 +24,7 @@ export interface DashboardOptions {
 /** Shows the dashboard in the browser until Ctrl+C, or opens the one that already runs. */
 export async function runDashboard(options: DashboardOptions): Promise<void> {
   const { databaseFile, webFolder, ai, lock, port: firstPort = FIRST_PORT } = options;
-  const { openBrowser = openInBrowser, untilStopped = untilInterrupted } = options;
+  const { openBrowser = openInBrowser, untilStopped = untilInterrupted, print = console.log } = options;
   const db = await openDatabase(databaseFile);
   try {
     const id = databaseId(databaseFile);
@@ -31,7 +33,7 @@ export async function runDashboard(options: DashboardOptions): Promise<void> {
       const state = await checkPort(port, id);
       if (state === 'other') continue;
       if (state === 'same') {
-        console.log(`The dashboard is already open at ${url}`);
+        print(`The dashboard is already open at ${url}`);
         openBrowser(url);
         return;
       }
@@ -45,13 +47,13 @@ export async function runDashboard(options: DashboardOptions): Promise<void> {
       );
       if (!server) continue;
       try {
-        console.log(`Dashboard: ${url} (Ctrl+C to stop)`);
+        print(`Dashboard: ${url} (Ctrl+C to stop)`);
         openBrowser(url);
         await untilStopped();
       } finally {
         await server.app.close();
       }
-      console.log('\nDashboard stopped.');
+      print('\nDashboard stopped.');
       return;
     }
   } finally {

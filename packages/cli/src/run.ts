@@ -1,7 +1,7 @@
 import { ClaudeCodeProvider, runDaily, type AiProvider, type DailyEvent } from '@evdnt/core';
 import { openDashboard } from './dashboard';
-import { confirmFirstRun, terminal, type Terminal } from './first-run';
-import { createProgress } from './progress';
+import { confirmStart, terminal, type Start, type Terminal } from './first-run';
+import { createProgress, type Progress } from './progress';
 import { fail, plural } from './text';
 
 /** Plain `evdnt` and `evdnt --days N`: saves the work, then shows the dashboard. */
@@ -9,43 +9,64 @@ export async function runEvdnt(
   { days, yes = false, open = true }: { days?: number; yes?: boolean; open?: boolean },
   provider: AiProvider = new ClaudeCodeProvider(),
   user: Terminal = terminal,
-  showDashboard: () => Promise<void> = openDashboard,
+  showDashboard: (print: (line: string) => void) => Promise<void> = openDashboard,
 ): Promise<void> {
   try {
-    if (!(await confirmFirstRun({ days, yes }, provider, user))) return;
-    // A failure of the AI is no reason to stop here: older work and the stats are still there.
-    const isSaved = await saveWork(days, provider);
+    const start = await confirmStart({ days, yes }, provider, user);
+    if (!start) return;
     // Without a terminal, such as in a script, nobody could press Ctrl+C.
-    if (isSaved && open && user.isInteractive()) await showDashboard();
+    const canOpen = open && user.isInteractive();
+    let dashboard: Promise<void> | undefined;
+    const onReady = (progress: Progress) => {
+      if (!canOpen) return;
+      const print = (line: string) => progress.around(() => console.log(line));
+      print('\nYour newest work is ready. evdnt goes on with older days while you look around.');
+      // It runs next to the rest of the work, which must go on without it.
+      dashboard = showDashboard(print).catch(fail);
+    };
+    // A failure of the AI is no reason to stop here: older work and the stats are still there.
+    const isSaved = await saveWork(start, provider, onReady);
+    if (dashboard) await dashboard;
+    else if (isSaved && canOpen) await showDashboard(console.log);
   } catch (error) {
     fail(error);
   }
 }
 
 /** Returns false after an error that stopped the whole run. */
-async function saveWork(days: number | undefined, provider: AiProvider): Promise<boolean> {
+async function saveWork(
+  options: Start,
+  provider: AiProvider,
+  onReady: (progress: Progress) => void,
+): Promise<boolean> {
   const start = Date.now();
   const progress = createProgress();
   const onInterrupt = () => {
     progress.stop();
     console.error('Stopped. The days listed above are saved; the next run does the rest.');
+    provider.stop?.();
     // A transaction that is still open is never committed, so no day is half saved.
     process.exit(130);
   };
   process.once('SIGINT', onInterrupt);
   process.once('SIGTERM', onInterrupt);
+  // The open dashboard listens to this too, so closing the terminal would not end the run.
+  process.once('SIGHUP', onInterrupt);
 
   const onEvent = (event: DailyEvent) => {
     if (event.type === 'progress') progress.show(event.text);
     else if (event.type === 'warning') progress.around(() => console.error(`! ${event.text}`));
+    else if (event.type === 'ready') onReady(progress);
+    else if (event.type === 'month') progress.around(() => monthLines(event).forEach((line) => console.log(line)));
     else if (event.type === 'report') progress.around(() => console.log(reportLine(event)));
     else progress.around(() => dayLines(event).forEach((line) => console.log(line)));
   };
   try {
-    const { finished, unfinished, reports, aiProblem } = await runDaily({ provider, days, onEvent });
+    const result = await runDaily({ provider, ...options, onEvent });
+    const { finished, unfinished, months, waiting, reports, aiProblem } = result;
     progress.stop();
     const calls = `${plural(provider.calls, 'AI call')}, ${duration(Date.now() - start)}`;
-    if (finished + unfinished === 0) {
+    if (finished + unfinished + months + waiting === 0) {
       const what = reports > 0 ? `\nNo new work, but wrote ${plural(reports, 'report')}.` : 'Nothing new since the last run.';
       console.log(`${what} ${calls}.`);
       return true;
@@ -56,9 +77,13 @@ async function saveWork(days: number | undefined, provider: AiProvider): Promise
       console.log('The next run then writes the missing summaries.');
       return true;
     }
+    if (waiting > 0) {
+      console.log(`\n${plural(waiting, 'older day or month', 'older days and months')} still to do. The next evdnt continues with them.`);
+    }
     const left = unfinished > 0 ? `, ${unfinished} unfinished` : '';
     const written = reports > 0 ? ` and ${plural(reports, 'report')}` : '';
-    console.log(`\nSaved ${plural(finished, 'project day')}${written}${left}. ${calls}.`);
+    const fromCommits = months > 0 ? `, ${plural(months, 'month')} from commits` : '';
+    console.log(`\nSaved ${plural(finished, 'project day')}${fromCommits}${written}${left}. ${calls}.`);
     return true;
   } catch (error) {
     progress.stop();
@@ -67,6 +92,7 @@ async function saveWork(days: number | undefined, provider: AiProvider): Promise
   } finally {
     process.off('SIGINT', onInterrupt);
     process.off('SIGTERM', onInterrupt);
+    process.off('SIGHUP', onInterrupt);
   }
 }
 
@@ -77,6 +103,13 @@ export function dayLines(day: Extract<DailyEvent, { type: 'day' }>): string[] {
   return day.items.map(
     ({ title, type, isUpdate }) => `${start}  ${type}: ${clean(title)}${isUpdate ? ' (updated)' : ''}`,
   );
+}
+
+export function monthLines({ month, project, items, unfinished }: Extract<DailyEvent, { type: 'month' }>): string[] {
+  const start = `${month}     ${clean(project)}`;
+  if (unfinished) return [`${start}  not written from commits yet, evdnt will try again next run: ${clean(unfinished)}`];
+  if (items.length === 0) return [`${start}  no work items in the commits`];
+  return items.map(({ title, type }) => `${start}  ${type}: ${clean(title)} (from commits)`);
 }
 
 export function reportLine(report: Extract<DailyEvent, { type: 'report' }>): string {

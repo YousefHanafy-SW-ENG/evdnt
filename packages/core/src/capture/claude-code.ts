@@ -2,7 +2,9 @@ import { readdir, realpath, stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative } from 'node:path';
 import { aiFolder, expandHome } from '../home';
 import { readLines } from './jsonl';
+import { localDate } from './window';
 import type {
+  SessionDays,
   SessionExtract,
   SessionInfo,
   SessionList,
@@ -60,10 +62,23 @@ interface TranscriptFile {
   createdAt: number;
 }
 
-interface Session {
-  id: string;
+/** Where a session ran. The same in every group. */
+interface Place {
   folder: number;
   cwd: string;
+}
+
+interface SessionGroups {
+  groupOf: (at: number) => string;
+  /** By session id. */
+  places: Map<string, Place>;
+  /** By group, then by session id. */
+  groups: Map<string, Map<string, Session>>;
+}
+
+interface Session {
+  id: string;
+  place: Place;
   entries: Entry[];
   /** Tool calls that failed, so their file was not changed. */
   failed: Set<string>;
@@ -98,9 +113,20 @@ export class ClaudeCodeSource implements SessionSource {
   }
 
   async listSessions(window: TimeWindow): Promise<SessionList> {
+    const { groups, ...rest } = await this.#read(window, () => '');
+    return { sessions: groups.get('') ?? [], ...rest };
+  }
+
+  async listDays(window: TimeWindow): Promise<SessionDays> {
+    const { groups, ...rest } = await this.#read(window, (at) => localDate(new Date(at)));
+    return { days: groups, ...rest };
+  }
+
+  /** Reads every file once. `groupOf` says which list a message belongs to. */
+  async #read(window: TimeWindow, groupOf: (at: number) => string) {
     const unreadable: string[] = [];
     const files = await this.#findFiles(window.start, unreadable);
-    const sessions = new Map<string, Session>();
+    const sessions: SessionGroups = { groupOf, places: new Map(), groups: new Map() };
     const seen = new Set<string>();
     let brokenLines = 0;
 
@@ -114,26 +140,31 @@ export class ClaudeCodeSource implements SessionSource {
 
     // Claude Code records the folder without symlinks.
     const ownFolders = [aiFolder(), await realpath(aiFolder()).catch(aiFolder)];
-    const result: SessionInfo[] = [];
-    for (const session of sessions.values()) {
-      if (!session.cwd || ownFolders.some((own) => isInside(own, session.cwd))) continue;
-      const entries = usefulEntries(session);
-      if (entries.length === 0) continue;
-      const info: SessionInfo = {
-        source: this.tool,
-        externalId: session.id,
-        account: this.#folders[session.folder]!.label,
-        cwd: session.cwd,
-        startedAt: new Date(session.start),
-        endedAt: new Date(session.end),
-        promptCount: entries.filter((e) => e.kind === 'prompt').length,
-        rawBytes: session.rawBytes,
-      };
-      this.#extracts.set(info, buildExtract(entries, session.cwd));
-      result.push(info);
+    const groups = new Map<string, SessionInfo[]>();
+    for (const [group, list] of sessions.groups) {
+      const result: SessionInfo[] = [];
+      for (const session of list.values()) {
+        const { cwd, folder } = session.place;
+        if (!cwd || ownFolders.some((own) => isInside(own, cwd))) continue;
+        const entries = usefulEntries(session);
+        if (entries.length === 0) continue;
+        const info: SessionInfo = {
+          source: this.tool,
+          externalId: session.id,
+          account: this.#folders[folder]!.label,
+          cwd,
+          startedAt: new Date(session.start),
+          endedAt: new Date(session.end),
+          promptCount: entries.filter((e) => e.kind === 'prompt').length,
+          rawBytes: session.rawBytes,
+        };
+        this.#extracts.set(info, buildExtract(entries, cwd));
+        result.push(info);
+      }
+      result.sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime());
+      if (result.length > 0) groups.set(group, result);
     }
-    result.sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime());
-    return { sessions: result, brokenLines, unreadable };
+    return { groups, brokenLines, unreadable };
   }
 
   async extract(session: SessionInfo): Promise<SessionExtract> {
@@ -187,19 +218,14 @@ async function list(folder: string, unreadable: string[]): Promise<string[]> {
   }
 }
 
-/** Adds the file's messages in the window to `sessions`. Returns the number of broken lines. */
-async function readTranscript(
-  file: TranscriptFile,
-  window: TimeWindow,
-  sessions: Map<string, Session>,
-  seen: Set<string>,
-): Promise<number> {
-  let session = sessions.get(file.sessionId);
+function sessionOf({ groups }: SessionGroups, group: string, id: string, place: Place): Session {
+  const list = groups.get(group) ?? new Map<string, Session>();
+  groups.set(group, list);
+  let session = list.get(id);
   if (!session) {
     session = {
-      id: file.sessionId,
-      folder: file.folder,
-      cwd: '',
+      id,
+      place,
       entries: [],
       failed: new Set(),
       refused: new Set(),
@@ -207,10 +233,22 @@ async function readTranscript(
       end: -Infinity,
       rawBytes: 0,
     };
-    sessions.set(file.sessionId, session);
+    list.set(id, session);
   }
+  return session;
+}
+
+/** Adds the file's messages in the window to `sessions`. Returns the number of broken lines. */
+async function readTranscript(
+  file: TranscriptFile,
+  window: TimeWindow,
+  sessions: SessionGroups,
+  seen: Set<string>,
+): Promise<number> {
+  const place = sessions.places.get(file.sessionId) ?? { folder: file.folder, cwd: '' };
+  sessions.places.set(file.sessionId, place);
   // The same session copied into two folders gets the label of the folder listed first.
-  session.folder = Math.min(session.folder, file.folder);
+  place.folder = Math.min(place.folder, file.folder);
 
   let broken = 0;
   for await (const line of readLines(file.path)) {
@@ -225,7 +263,7 @@ async function readTranscript(
       broken++;
       continue;
     }
-    if (!session.cwd && typeof row.cwd === 'string') session.cwd = row.cwd;
+    if (!place.cwd && typeof row.cwd === 'string') place.cwd = row.cwd;
 
     const at = Date.parse(row.timestamp ?? '');
     if (!(at >= window.start.getTime() && at < window.end.getTime())) continue;
@@ -233,6 +271,7 @@ async function readTranscript(
       if (seen.has(row.uuid)) continue;
       seen.add(row.uuid);
     }
+    const session = sessionOf(sessions, sessions.groupOf(at), file.sessionId, place);
     session.rawBytes += Buffer.byteLength(line) + 1;
     if (row.isSidechain) continue;
 

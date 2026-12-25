@@ -82,6 +82,22 @@ export function createHome() {
   };
 }
 
+/** The numbers of the commits in the input of a month. */
+export const commitNumbers = (input: string) => [...input.matchAll(/^Number: (\d+)$/gm)].map(([, n]) => Number(n));
+
+export const commitItem = (title: string, numbers: number[]) => ({
+  commits: numbers,
+  title,
+  type: 'Feature',
+  what_i_did: `Work on ${title}`,
+  resume_bullet: `Built ${title}`,
+  tech: ['TypeScript'],
+  skills: [],
+  // Not asked for, so never saved.
+  interview_story: 'A made-up story',
+  interview_question: 'A made-up question',
+});
+
 /** The ids of the entries in the input of a report. */
 export const entryIds = (input: string) => [...input.matchAll(/<entry id="([^"]+)">/g)].map(([, id]) => id!);
 
@@ -104,6 +120,9 @@ export function mockAi() {
     /** Items, or a failure, for one project day. */
     onDay: (_input: string): ItemText[] | Failure | Promise<ItemText[]> => [item('Cart')],
     onMerge: (_input: string): object[] | Failure => [],
+    commitInputs: [] as string[],
+    /** Items, or a failure, for one month of commits. By default one item about all of them. */
+    onCommits: (input: string): object[] | Failure => [commitItem('Old work', commitNumbers(input))],
     reportInputs: [] as string[],
     /** The whole reply for one report, or a failure. */
     onReport: (input: string): object | Failure | Promise<object> => reportReply(input),
@@ -113,6 +132,11 @@ export function mockAi() {
         ai.reportInputs.push(input);
         const report = await ai.onReport(input);
         return 'status' in report ? report : { status: 'ok', data: prompt.schema.parse(report) };
+      }
+      if (prompt.instructions.includes('You fill a gap in my work log')) {
+        ai.commitInputs.push(input);
+        const items = ai.onCommits(input);
+        return Array.isArray(items) ? { status: 'ok', data: prompt.schema.parse({ items }) } : items;
       }
       const isMerge = prompt.instructions.includes('You keep my work log tidy');
       (isMerge ? ai.mergeInputs : ai.dayInputs).push(input);

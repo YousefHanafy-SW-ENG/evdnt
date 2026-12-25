@@ -29,6 +29,13 @@
       "when": 1798174783030,
       "tag": "0003_drop_login_tries",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1798176590968,
+      "tag": "0004_add_from_commits",
+      "breakpoints": true
     }
   ]
 }

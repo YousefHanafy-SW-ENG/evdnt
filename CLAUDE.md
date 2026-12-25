@@ -7,7 +7,7 @@ A free, open-source (MIT) CLI and web dashboard. Run `evdnt` at the end of the d
 ## How it works
 
 1. The CLI reads AI tool sessions (Claude Code first; Codex CLI, Gemini CLI and Cursor are experimental) and git commits.
-2. It extracts the useful text, redacts it, and asks the user's own AI CLI to summarize: one call per project per day.
+2. It extracts the useful text, redacts it, and asks the user's own AI CLI to summarize: one call per project per day. The first run goes back up to 365 days, newest first; months without sessions are written from commits, one call per project per month.
 3. It merges and saves to SQLite (`~/.evdnt/evdnt.db`), then opens the dashboard on `localhost:4000`.
 
 Main commands: `evdnt`, `evdnt doctor`. `evdnt --help` shows only these two; the extras (`--days`, `--no-open`, `folder`, `report`, `export`, `import`) appear with `--help --all`.

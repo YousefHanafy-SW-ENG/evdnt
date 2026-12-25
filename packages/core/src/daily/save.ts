@@ -1,7 +1,9 @@
 import { and, eq, inArray } from 'drizzle-orm';
-import type { ItemText } from '../ai/index';
+import type { CommitItem, ItemText } from '../ai/index';
+import { localDate } from '../capture/index';
 import type { Database } from '../db/client';
 import { commits, days, sessions, workItems } from '../db/schema';
+import type { CommitMonth } from './history';
 import type { DayInput } from './inputs';
 import { isTouched, itemsBeforeDay, toColumns, toText, uneditedColumns, type Snapshot } from './items';
 import { deleteMeta, getMeta, metaKeys, setMeta, type Transaction } from './meta';
@@ -51,6 +53,36 @@ export async function saveDay(
   });
 }
 
+/**
+ * Saves the entries of one month of commits in one transaction. Saved commits are never sent to the
+ * AI again. Each entry gets its dates from its own commits.
+ */
+export async function saveMonth(
+  db: Database,
+  { project, commits: list }: CommitMonth,
+  items: CommitItem[],
+): Promise<SavedItem[]> {
+  return db.transaction(async (tx) => {
+    await saveCommits(tx, { newCommits: list, project });
+    for (const { text, commits: positions } of items) {
+      const dates = positions.map((i) => localDate(list[i]!.committedAt)).sort();
+      const [firstDate, lastDate] = [dates[0]!, dates.at(-1)!];
+      await tx.insert(days).values({ date: lastDate, projectId: project.id }).onConflictDoNothing();
+      const isDay = and(eq(days.date, lastDate), eq(days.projectId, project.id));
+      const [day] = await tx.select().from(days).where(isDay);
+      await tx.insert(workItems).values({
+        ...toColumns(text),
+        projectId: project.id,
+        dayId: day!.id,
+        firstDate,
+        lastDate,
+        fromCommits: true,
+      });
+    }
+    return items.map(({ text }) => ({ title: text.title, type: text.type, isUpdate: false }));
+  });
+}
+
 async function saveSessions(tx: Transaction, { captured, project, date }: DayInput, machine: string) {
   for (const { session, text } of captured) {
     const { source, externalId, account } = session;
@@ -79,7 +111,7 @@ async function saveSessions(tx: Transaction, { captured, project, date }: DayInp
   }
 }
 
-async function saveCommits(tx: Transaction, { newCommits, project }: DayInput) {
+async function saveCommits(tx: Transaction, { newCommits, project }: Pick<DayInput, 'newCommits' | 'project'>) {
   if (newCommits.length === 0) return;
   await tx
     .insert(commits)
@@ -104,7 +136,9 @@ async function saveText(tx: Transaction, input: DayInput, text: DayText): Promis
   const saved: SavedItem[] = [];
   const merged = new Set<number>();
   for (const item of kept) {
-    const match = text.matches.find((m) => m.itemId === item.id);
+    // The user can star or edit an entry while the AI is writing.
+    const isLocked = input.isBackfill && isTouched(item);
+    const match = isLocked ? undefined : text.matches.find((m) => m.itemId === item.id);
     if (!match && !rewound.has(item.id)) continue;
     const snapshotKey = metaKeys.beforeMerge(project.id, item.id);
     if (!match && input.hasLost && isTouched(item)) {

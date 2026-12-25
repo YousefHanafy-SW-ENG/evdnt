@@ -39,6 +39,8 @@ export interface WorkItem {
   star: boolean;
   usedInInterview: boolean;
   hidden: boolean;
+  /** Written from commit messages only. The interview story and question are then empty. */
+  fromCommits: boolean;
   /** Fields edited by hand, which evdnt never overwrites. */
   editedFields: string[];
   firstDate: string;

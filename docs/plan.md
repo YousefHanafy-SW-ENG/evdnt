@@ -31,17 +31,28 @@ The CLI does all the capture and AI work on your laptop. The dashboard reads and
 
 ## Daily flow
 
-`evdnt` runs straight through with no questions, then opens the dashboard. Run it at least every few weeks, because Claude Code deletes sessions older than 30 days by default.
+`evdnt` runs straight through with no questions, then opens the dashboard. Only the very first run asks how far back to go. Run it at least every few weeks, because Claude Code deletes old sessions: after 30 days by default, or after `cleanupPeriodDays` in its settings.
 
-1. **Pick the window.** Read `last_run_at` for each session folder on this laptop. Process every day from that day up to today, plus any day marked unfinished. With no `last_run_at`, cover the last 7 days. `--days N` covers the last N days, today included, and moves `last_run_at` only if that leaves no gap.
+1. **Pick the window.** Read `last_run_at` for each session folder on this laptop. Process every day from that day up to today, plus any day marked unfinished. Before the first of those days, there is the past: up to 365 days that are covered once, see “The past year”. A session folder that is added later starts with its last 7 days. `--days N` covers the last N days, today included, and moves `last_run_at` only if that leaves no gap.
 2. **Find sessions.** Ask every detected source (Claude Code, Codex CLI, Gemini CLI, Cursor) for its sessions. For Claude Code, read transcripts in `~/.claude/projects/*/*.jsonl` (skip `subagents/`) whose messages fall in the window. Group them by working directory (`cwd`).
 3. **Extract useful text.** Keep the user’s prompts, Claude’s text replies, files touched and commands run. Drop tool outputs, file contents and logs.
 4. **Redact.** Remove API keys, tokens, JWTs, private keys, `.env` values, emails and phone numbers.
 5. **Add git.** For each `cwd` that is a git repo, read the user’s commits in the window: message, files changed, insertions, deletions. The user’s commits are those by `git config user.email` or by an address in `emails` in `config.json`. The repos are the ones worked in during the window.
 6. **Summarize with AI.** Skip hidden projects and every project day that did not change since it was last saved. When a day got new work, summarize that whole day again. One call per project per day returns structured JSON: a day summary plus a list of work items (title, type, problem, what I did, result, interview story, the interview question it answers best, resume bullet, tech, skills).
-7. **Merge.** If the project has entries from the last 30 days, one more call compares all the new entries of that project day with them. An entry that continues an older one updates it, with a text that combines both, so the older days’ story is not lost.
-8. **Save** each project day in one transaction: sessions, commits, the day entry and work items. After the last one, set `last_run_at`.
-9. **Finish.** Build the reports of the last finished week, month and year if they are missing, one AI call each. A failed report is tried again on the next run. Then print one line per work item and open the dashboard.
+7. **Merge.** If the project has entries from the last 30 days, one more call compares all the new entries of that project day with them. An entry that continues another one updates it, with a text that combines both in the order of their dates, so no day’s story is lost. This also works when the day is older than the entry, as it is while going back in time.
+8. **Save** each project day in one transaction: sessions, commits, the day entry and work items. After the last of the new days, and before any older ones, set `last_run_at`.
+9. **Finish.** Build the reports of the last finished week, month and year if they are missing, one AI call each. A failed report is tried again on the next run. A period with days that still wait for their text comes after them. Print one line per work item and open the dashboard.
+
+**The past year**
+
+The first run covers the last 365 days, once. Afterwards plain `evdnt` only covers what is new.
+
+- **Every session that is left.** evdnt never assumes 30 days. Each project day with a session gets full entries, as on any other day.
+- **Commits for the rest.** Days without a session, older than the newest week, have only their commits. These are written per project and month, one AI call each, from every repo evdnt knows. A month without the user’s commits is skipped. The entries get their dates from their commits, have an empty interview story and question, and never guess reasons or results. They are marked with `from_commits`, the dashboard says so, and they are never merged with entries from sessions.
+- **Newest first.** The new days come first (in the first run, the newest week), oldest to newest. Then evdnt goes back in time, day by day. The dashboard opens after the new days; without any, after the first week of older work. The run goes on in the same process, and Ctrl+C stops both.
+- **Nothing gets lost.** Before the older days are written, their redacted sessions are saved and marked unfinished, so Claude Code can delete them. After Ctrl+C, a usage limit or a closed laptop, the next run writes its new days, then continues.
+- **Saved days are never redone,** and entries the user starred, edited, hid or used in an interview stay exactly as they are: older work is not merged into them.
+- **Remembered in `meta`.** `history` holds the first and last of these days, and whether they are done. `evdnt --days 365` goes back further later, without a question.
 
 Rules for days:
 
@@ -104,7 +115,7 @@ Rules:
 
 `evdnt --help` shows only these two. A few extras for power users appear in `evdnt --help --all`:
 
-- `evdnt --days 3` goes over a fixed number of past days again (unchanged days are skipped); `evdnt --no-open` skips the browser.
+- `evdnt --days 365` goes back a fixed number of days, and goes over them again (unchanged days are skipped); `evdnt --no-open` skips the browser.
 - `evdnt folder <path> <label>` adds another session folder.
 - `evdnt email <address>` adds another email you commit with, such as GitHub’s private noreply address. Built in step 7.
 - `evdnt report week|month|year [date]` prints a report as markdown, and writes it first if there is none. `date` is any day in an older period.
@@ -118,9 +129,9 @@ There is no setup command. `npx evdnt` works on a clean machine:
 
 1. Finds the session folders of every supported AI tool on the laptop (for Claude Code, `~/.claude` and `CLAUDE_CONFIG_DIR` if set) and creates the local database.
 2. Picks the first installed AI tool to write the summaries: Claude Code, then Codex CLI, then Gemini CLI. With none of them, it saves stats only and says how to add an AI. It never uses an API key it was not given for evdnt.
-3. Shows what it found and which AI will read it, for example “3 projects from the last 7 days, from Claude Code and Codex. Secrets are removed, then your own Claude writes the summaries.” Enter continues. This is the only prompt, and it appears once.
-4. Covers the last 7 days, so the first dashboard is not empty and the run does not use up the person’s AI limits. `--days 30` goes further back.
-5. Opens the dashboard.
+3. Shows what it found and which AI will read it: the projects, the oldest session, and for each choice the project days, the months with only commits, the number of AI calls and the rough time. The choices are the full year (Enter), the last 30 days and the last 7 days. This is the only question, and it appears once. A log from before this question gets it once too, for its missing days only. `--yes` takes the full year; `--days N` in a first run replaces the choices.
+4. Covers the newest week and opens the dashboard.
+5. Goes back in time while the dashboard is open, see “The past year”.
 
 Config lives in `~/.evdnt/config.json` and `EVDNT_AI` overrides the AI in it. `EVDNT_HOME` uses another folder instead of `~/.evdnt`, for tests and for trying things out.
 
@@ -134,9 +145,9 @@ Seven tables, one Drizzle schema for one local SQLite file. Ids are UUIDv7 strin
 | `sessions` | id, project\_id, source (claude\_code, codex, gemini\_cli, cursor), external\_id, account, machine, started\_at, ended\_at, prompt\_count, extract\_text | Redacted extract only, as JSON with one part per day, because a session can last several days; `external_id` makes re-runs safe |
 | `commits` | id, project\_id, sha, committed\_at, message, files\_changed, insertions, deletions | Unique on project + sha |
 | `days` | id, date, project\_id, summary\_md, created\_at | One row per date and project; the Timeline joins them |
-| `work_items` | id, project\_id, day\_id, title, type, problem, what\_i\_did, result, interview\_story, interview\_question, resume\_bullet, tech (JSON), skills (JSON), star, used\_in\_interview, hidden, edited\_fields (JSON), first\_date, last\_date, updated\_at | The career layer; multi-day work updates `last_date`; fields you edited by hand are listed in edited\_fields and never overwritten |
+| `work_items` | id, project\_id, day\_id, title, type, problem, what\_i\_did, result, interview\_story, interview\_question, resume\_bullet, tech (JSON), skills (JSON), star, used\_in\_interview, hidden, from\_commits, edited\_fields (JSON), first\_date, last\_date, updated\_at | The career layer; multi-day work updates `last_date`; fields you edited by hand are listed in edited\_fields and never overwritten |
 | `reports` | id, period (week, month, year), period\_start, headline, highlights, learned, next, source\_hash, edited, settled, created\_at | The markdown is made from the parts. `source_hash` shows whether there is new work; `edited` stops regeneration overwriting your changes; `settled` means that the period is over and its last version is written |
-| `meta` | key, value | `last_run_at` per laptop and session folder; the project of each repo folder, and the older addresses of a project; for each project day, a hash of the saved work and an `unfinished` mark; the text of an entry before its last merge |
+| `meta` | key, value | `last_run_at` per laptop and session folder; how far back the log goes on this laptop, and whether that is done; the project of each repo folder, and the older addresses of a project; for each project day, a hash of the saved work and an `unfinished` mark; the text of an entry before its last merge |
 
 Rule: `sessions` and `commits` are never edited by hand. If you continue an old session, evdnt captures it again and refreshes that day. `days`, `work_items` and `reports` are editable in the dashboard.
 
@@ -185,7 +196,8 @@ Taken from the [Codex](https://github.com/openai/codex) and [Gemini CLI](https:/
 **Prompts** live as versioned files in `packages/core/prompts/`:
 
 - `day.md`: input = one project’s redacted extract + commits for one day; output = JSON `{ summary, items: [{ title, type, problem, what_i_did, result, interview_story, interview_question, resume_bullet, tech[], skills[] }] }`.
-- `merge.md`: input = all new items of one project day + the project’s items from the last 30 days; output = JSON `{ matches: [{ existing, new[], combined }] }`, where `combined` is a full item that keeps the older days’ story.
+- `merge.md`: input = all new items of one project day + the project’s items from the last 30 days; output = JSON `{ matches: [{ existing, new[], combined }] }`, where `combined` is a full item that keeps the story of all days. The existing items can be older or newer than the day.
+- `commits.md`: input = one project’s commit messages of one month, with numbers and dates + the entries the log has for that month; output = JSON `{ items: [{ commits[], … }] }` without an interview story or question.
 - `report.md`, for a week, month or year: input = the saved day summaries and entries, never sessions and nothing hidden; output = JSON with a headline, up to 5 highlights that each name an entry id, what I learned, and a suggestion for next time. Code checks the ids, refuses numbers that are not in the input, counts the totals, and makes the markdown.
 
 **Rules in every prompt:** first person, plain words, no code, no secrets, never invent numbers, skip trivial work. Validate every JSON reply with Zod; on a bad reply, retry once, then save a stats-only entry and mark the day unfinished.
@@ -268,7 +280,7 @@ One TypeScript monorepo with pnpm workspaces, published to npm as a single `evdn
 evdnt/
   packages/
     core/      schema (Drizzle), db client, capture, redact, git, AI, merge, reports
-      prompts/ day.md, merge.md, report.md
+      prompts/ day.md, merge.md, commits.md, report.md
     cli/       commander: evdnt (default), doctor; extras: folder, report, export, import
     server/    Fastify API + serves the built web app, on this computer only
     web/       React + Vite + Tailwind dashboard
@@ -342,10 +354,10 @@ Check: run it twice; the second run makes no AI calls for finished days and chan
 **7. First run, config and doctor**
 
 ```text
-Read CLAUDE.md and "The first run" in docs/plan.md. When ~/.evdnt/config.json does not exist, make plain `evdnt` do the first run exactly as described: detect everything, one Enter prompt, last 7 days, no other questions. Save to config.json; env vars override it. Add `evdnt folder <path> <label>`. Add `evdnt email <address>`, which saves to an `emails` list in config.json, show it in `--help --all`, and pass that list to readCommits as the extra emails. When a run finds recent commits by someone with the user's git name but an email that is not listed, plain `evdnt` prints one line about it with the exact command to add that email, such as `evdnt email <address>`, so nobody has to run doctor to find out. `evdnt doctor` reports it too. Never add an email by name alone, because a colleague can have the same name. Implement `evdnt doctor` checking config, database connection, AI provider, and the Claude Code sessions folder, with plain-language fixes.
+Read CLAUDE.md and "The first run" in docs/plan.md. When ~/.evdnt/config.json does not exist, make plain `evdnt` do the first run exactly as described: detect everything, one question about how far back to go, no other questions. Save to config.json; env vars override it. Add `evdnt folder <path> <label>`. Add `evdnt email <address>`, which saves to an `emails` list in config.json, show it in `--help --all`, and pass that list to readCommits as the extra emails. When a run finds recent commits by someone with the user's git name but an email that is not listed, plain `evdnt` prints one line about it with the exact command to add that email, such as `evdnt email <address>`, so nobody has to run doctor to find out. `evdnt doctor` reports it too. Never add an email by name alone, because a colleague can have the same name. Implement `evdnt doctor` checking config, database connection, AI provider, and the Claude Code sessions folder, with plain-language fixes.
 ```
 
-Check: move `~/.evdnt` aside, run `evdnt`, press Enter once, and your last 7 days are saved. Then `doctor` shows all green.
+Check: move `~/.evdnt` aside, run `evdnt`, press Enter once, and the dashboard opens after your newest week while the past year continues. Then `doctor` shows all green.
 
 **8. Server and API**
 

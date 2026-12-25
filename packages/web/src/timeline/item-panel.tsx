@@ -105,6 +105,12 @@ export function ItemPanel({ item, back, onStartEdit, onHidden }: ItemPanelProps)
         <h2 className="mt-3 mb-[22px] text-[26px] leading-[1.2] font-semibold tracking-[-.015em] break-words">
           {item.title}
         </h2>
+        {item.fromCommits && (
+          <p className="mb-[22px] rounded-xl bg-muted px-[18px] py-3 text-[15px]">
+            Written from your git commits, because there are no sessions left from this time. Commits do not show why you
+            did it, so press Edit to add what you remember.
+          </p>
+        )}
         <Part name="Problem" text={item.problem} />
         <Part name="What I did" text={item.whatIDid} />
         <Part name="Result" text={item.result} />

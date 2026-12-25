@@ -42,13 +42,13 @@ export function createProgram({ showExtras = false } = {}): Command {
       },
     })
     .addOption(
-      new Option('--days <n>', 'go over a fixed number of past days again')
+      new Option('--days <n>', 'go back a fixed number of days, such as 365')
         .argParser(parseDays)
         .hideHelp(!showExtras),
     )
     .addOption(new Option('--no-open', 'save and exit, without the dashboard').hideHelp(!showExtras))
     .addOption(
-      new Option('--yes', 'start the first run without waiting for Enter').hideHelp(!showExtras),
+      new Option('--yes', 'start without the first question, with the full year').hideHelp(!showExtras),
     )
     .addOption(new Option('--all', 'with --help, also show the extras').hideHelp(!showExtras))
     .action((options: { days?: number; yes?: boolean; open: boolean }) => runEvdnt(options));

@@ -104,6 +104,8 @@ export const workItems = sqliteTable('work_items', {
   star: flag('star'),
   usedInInterview: flag('used_in_interview'),
   hidden: flag('hidden'),
+  /** Written from commit messages only, because the sessions of that time are gone. */
+  fromCommits: flag('from_commits'),
   /** Fields edited by hand, which evdnt must never overwrite. */
   editedFields: stringList('edited_fields'),
   firstDate: text('first_date').notNull(),

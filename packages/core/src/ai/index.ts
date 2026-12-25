@@ -9,6 +9,7 @@ export {
   type ItemText,
   type ProjectDay,
 } from './day';
+export * from './commits';
 export * from './merge';
 export * from './report';
 export * from './types';

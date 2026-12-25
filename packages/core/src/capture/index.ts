@@ -15,7 +15,31 @@ export interface Capture {
   unreadable: string[];
 }
 
-/** Everything the sources recorded in the window. Pass one `dayWindow` at a time to split by day. */
+export interface CaptureDays extends Omit<Capture, 'projects'> {
+  /** The sessions of each local day, by `YYYY-MM-DD`. Only days that have any. */
+  days: Map<string, CapturedSession[]>;
+}
+
+/** Everything the sources recorded in the window, split by day. */
+export async function captureDays(sources: SessionSource[], window: TimeWindow): Promise<CaptureDays> {
+  const capture: CaptureDays = { days: new Map(), brokenLines: 0, unreadable: [] };
+  for (const source of sources) {
+    const { days, brokenLines, unreadable } = await source
+      .listDays(window)
+      // One tool that cannot be read must not stop the others.
+      .catch(() => ({ days: new Map<string, SessionInfo[]>(), brokenLines: 0, unreadable: [`all ${source.tool} sessions`] }));
+    capture.brokenLines += brokenLines;
+    capture.unreadable.push(...unreadable);
+    for (const [date, sessions] of days) {
+      const list = capture.days.get(date) ?? [];
+      for (const session of sessions) list.push({ ...session, extract: await source.extract(session) });
+      capture.days.set(date, list);
+    }
+  }
+  return capture;
+}
+
+/** Everything the sources recorded in the window. */
 export async function captureSessions(
   sources: SessionSource[],
   window: TimeWindow,

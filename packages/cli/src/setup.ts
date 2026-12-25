@@ -12,8 +12,10 @@ import { fail, plural } from './text';
 export async function addFolderCommand(path: string, label: string): Promise<void> {
   try {
     const result = await addFolder(path, label);
-    if (result === 'added') console.log(`Added ${path} as "${label}". The next evdnt reads it too.`);
-    else if (result === 'relabeled') console.log(`${path} was already added. Its label is now "${label}".`);
+    if (result === 'added') {
+      console.log(`Added ${path} as "${label}". The next evdnt reads it too.`);
+      console.log('To add its work of the last year, run: evdnt --days 365');
+    } else if (result === 'relabeled') console.log(`${path} was already added. Its label is now "${label}".`);
     else console.log(`${path} is already added as "${label}". Nothing changed.`);
   } catch (error) {
     fail(error);

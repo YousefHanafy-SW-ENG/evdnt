@@ -41,6 +41,11 @@ export interface SessionList {
   unreadable: string[];
 }
 
+/** Like `SessionList`, with the sessions of each local day by `YYYY-MM-DD`. */
+export interface SessionDays extends Omit<SessionList, 'sessions'> {
+  days: Map<string, SessionInfo[]>;
+}
+
 /** One AI tool that evdnt can read sessions from. */
 export interface SessionSource {
   readonly tool: SessionInfo['source'];
@@ -48,6 +53,11 @@ export interface SessionSource {
   detect(): Promise<SourceFolder[]>;
   /** Every session with activity in the window, each session id once. */
   listSessions(window: TimeWindow): Promise<SessionList>;
-  /** The useful text of a session returned by this source's `listSessions`. */
+  /**
+   * The same as `listSessions` for every day in the window, but reads each file only once. A
+   * session that went on for two days is in both, each time with only the messages of that day.
+   */
+  listDays(window: TimeWindow): Promise<SessionDays>;
+  /** The useful text of a session returned by `listSessions` or `listDays`. */
   extract(session: SessionInfo): Promise<SessionExtract>;
 }

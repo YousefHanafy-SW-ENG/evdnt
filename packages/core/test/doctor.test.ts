@@ -42,9 +42,11 @@ test('all is well after a run, and no AI call is made', async () => {
     'Config',
     'Database',
     'Sessions',
+    'Kept sessions',
     'AI',
     'Git email',
     'Unfinished days',
+    'Log',
     'Last run',
   ]);
   expect(ai.calls).toBe(calls);

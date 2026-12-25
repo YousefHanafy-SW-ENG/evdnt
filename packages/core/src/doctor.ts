@@ -1,11 +1,12 @@
 import { constants } from 'node:fs';
-import { access, readdir, stat } from 'node:fs/promises';
+import { access, readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import type { AiProvider } from './ai/index';
 import { addDays, captureSessions, ClaudeCodeSource, dayWindow, localDate } from './capture/index';
 import { configPath, isConfigExposed, readConfig, type Config } from './config';
+import { getHistory } from './daily/history';
 import { savedMachineName } from './daily/machine';
 import { getMeta, listMeta, metaKeys } from './daily/meta';
 import { ProjectLocator } from './daily/projects';
@@ -32,8 +33,10 @@ export interface DoctorOptions {
 }
 
 const MIN_NODE = [22, 12] as const;
-/** Claude Code deletes sessions after 30 days, so this leaves some time to act. */
-const MAX_DAYS_SINCE_RUN = 20;
+/** What Claude Code does without the setting `cleanupPeriodDays`. */
+const DEFAULT_KEEP_DAYS = 30;
+/** The time left to act before Claude Code deletes sessions that evdnt has not read. */
+const MARGIN_DAYS = 10;
 const RECENT_DAYS = 7;
 
 type Result = Omit<Check, 'name'>;
@@ -91,6 +94,9 @@ export async function runDoctor(options: DoctorOptions): Promise<Check[]> {
       repos = found.repos;
       return found.results;
     });
+    await add('Kept sessions', async () =>
+      config ? checkKeptSessions(config) : skipped('not checked, because of the config'),
+    );
     await add('AI', () => checkAi(provider));
     await add('Git email', () => checkGit(config?.emails ?? [], repos));
 
@@ -102,6 +108,10 @@ export async function runDoctor(options: DoctorOptions): Promise<Check[]> {
     await add('Unfinished days', async () => {
       if (table) return checkUnfinished(table);
       return why.status === 'warning' ? ok('none') : why;
+    });
+    await add('Log', async () => {
+      if (table) return checkLog(table);
+      return why.status === 'warning' ? ok('empty') : why;
     });
     await add('Last run', async () => (table ? checkLastRun(table, folders) : why));
   } finally {
@@ -178,7 +188,7 @@ function databaseProblem(error: unknown, file: string): Result {
   }
   if (/SQLITE_(NOTADB|CORRUPT)|not a database|malformed/i.test(details)) {
     const path = shellPath(file);
-    const fix = `Move it away and start a new one: mv ${path} ${shellPath(`${file}.broken`)} && evdnt --days 30`;
+    const fix = `Move it away and start a new one: mv ${path} ${shellPath(`${file}.broken`)} && evdnt`;
     return problem(`${place} is damaged.`, fix);
   }
   return problem(`${place} cannot be opened: ${reason(error)}`, 'Fix that, then run: evdnt doctor');
@@ -243,6 +253,62 @@ async function checkSessions(config: Config) {
   return { results, folders, repos: [...repos] };
 }
 
+/**
+ * How many days Claude Code keeps the sessions of a folder. The settings of an organization win over
+ * those in the folder. evdnt only reads this and never changes it.
+ */
+async function keepDays(folder: string): Promise<number> {
+  const managed =
+    process.platform === 'darwin'
+      ? '/Library/Application Support/ClaudeCode/managed-settings.json'
+      : process.platform === 'win32'
+        ? 'C:\\Program Files\\ClaudeCode\\managed-settings.json'
+        : '/etc/claude-code/managed-settings.json';
+  for (const file of [managed, join(folder, 'settings.json')]) {
+    try {
+      const settings = JSON.parse(await readFile(file, 'utf8')) as { cleanupPeriodDays?: unknown } | null;
+      const value = settings?.cleanupPeriodDays;
+      if (typeof value === 'number' && value >= 0) return value;
+    } catch {
+      // Not there, or not readable for Claude Code either.
+    }
+  }
+  return DEFAULT_KEEP_DAYS;
+}
+
+async function checkKeptSessions({ sources }: Config): Promise<Result[]> {
+  const results: Result[] = [];
+  for (const { tool, label, path } of sources) {
+    if (tool !== 'claude_code') continue;
+    const days = await keepDays(expandHome(path));
+    const text = `${label}: Claude Code keeps sessions for ${days} days`;
+    const file = shortenHome(join(expandHome(path), 'settings.json'));
+    results.push(
+      ok(
+        days === DEFAULT_KEEP_DAYS
+          ? `${text}, which is its default. To keep them longer, you can set "cleanupPeriodDays" in ${file}. evdnt never changes it.`
+          : text,
+      ),
+    );
+  }
+  return results;
+}
+
+/** How far back the log goes. */
+async function checkLog(db: Database): Promise<Result> {
+  const [row] = (
+    await db.$client.execute('select min(date) from (select date from days union all select first_date from work_items)')
+  ).rows;
+  const first = row?.[0];
+  if (!first) return ok('empty');
+  const machine = await savedMachineName();
+  const history = machine ? await getHistory(db, machine) : undefined;
+  const text = `goes back to ${String(first)}`;
+  if (!history) return ok(`${text}. The next evdnt offers to go back a year.`);
+  if (!history.isDone) return ok(`${text}. evdnt is not done with the days since ${history.from}; the next evdnt continues.`);
+  return ok(`${text}. Everything since ${history.from} was looked at.`);
+}
+
 async function checkAi(provider: AiProvider): Promise<Result> {
   const { status, fix = 'Run: evdnt doctor' } = await provider.check();
   if (status === 'ready') return ok(`${provider.name}, installed and signed in`);
@@ -304,20 +370,21 @@ async function checkUnfinished(db: Database): Promise<Result> {
 
 async function checkLastRun(db: Database, folders: string[]): Promise<Result> {
   const machine = await savedMachineName();
-  const runs: Date[] = [];
+  const runs: { at: Date; keep: number }[] = [];
   for (const folder of folders) {
     const value = machine && (await getMeta(db, metaKeys.lastRun(machine, folder)));
     if (!value) {
       return warning(`evdnt has not finished a run for ${shortenHome(folder)} yet.`, 'Run: evdnt');
     }
-    runs.push(new Date(value));
+    runs.push({ at: new Date(value), keep: await keepDays(folder) });
   }
-  const oldest = runs.sort((a, b) => a.getTime() - b.getTime())[0];
+  const oldest = runs.sort((a, b) => +a.at - +b.at)[0];
   if (!oldest) return skipped('not checked, because there is no session folder');
-  const days = Math.floor((Date.now() - oldest.getTime()) / (24 * 3600_000));
-  const when = `${localDate(oldest)} (${days === 0 ? 'less than a day' : days === 1 ? '1 day' : `${days} days`} ago)`;
-  if (days <= MAX_DAYS_SINCE_RUN) return ok(when);
-  const text = `${when}. Claude Code deletes sessions after 30 days by default.`;
+  const days = Math.floor((Date.now() - oldest.at.getTime()) / (24 * 3600_000));
+  const when = `${localDate(oldest.at)} (${days === 0 ? 'less than a day' : days === 1 ? '1 day' : `${days} days`} ago)`;
+  const keep = Math.min(...runs.map((run) => run.keep));
+  if (days <= Math.max(1, keep - MARGIN_DAYS)) return ok(when);
+  const text = `${when}. Claude Code deletes sessions after ${keep} days.`;
   return warning(text, 'To save them before that, run: evdnt');
 }
 
