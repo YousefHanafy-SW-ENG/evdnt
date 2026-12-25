@@ -39,7 +39,7 @@ The CLI does all the capture and AI work on your laptop. The dashboard reads and
 2. **Find sessions.** Ask every detected source (Claude Code, Codex CLI, Gemini CLI, Cursor) for its sessions. For Claude Code, read transcripts in `~/.claude/projects/*/*.jsonl` (skip `subagents/`) whose messages fall in the window. Group them by working directory (`cwd`).
 3. **Extract useful text.** Keep the user’s prompts, Claude’s text replies, files touched and commands run. Drop tool outputs, file contents and logs.
 4. **Redact.** Remove API keys, tokens, JWTs, private keys, `.env` values, emails and phone numbers.
-5. **Add git.** For each `cwd` that is a git repo, read the user’s commits in the window: message, files changed, insertions, deletions.
+5. **Add git.** For each `cwd` that is a git repo, read the user’s commits in the window: message, files changed, insertions, deletions. The user’s commits are those by `git config user.email` or by an address in `emails` in `config.json`.
 6. **Summarize with AI.** One call per project per day returns structured JSON: a day summary plus a list of work items (title, type, problem, what I did, result, interview story, the interview question it answers best, resume bullet, tech, skills).
 7. **Merge.** If a work item continues an existing one (same project, similar title, last 30 days), update it instead of creating a new one.
 8. **Save** sessions, commits, the day entry and work items to the database, then set `last_run_at`.
@@ -49,6 +49,12 @@ Two rules for days:
 
 - **A day follows the laptop’s local time zone,** from midnight to midnight.
 - **A failed day is retried.** If the AI fails or hits a usage limit, evdnt saves the stats, marks the day as unfinished in `meta`, says so, and writes the text on the next run.
+
+Decisions for v1:
+
+- **No working hours.** v1 does not show them.
+- **Sessions started in the home folder.** Such a session belongs to the repo whose files it changed, if there is exactly one. Otherwise it goes to a project called “Other”. Built in step 6.
+- **Very long days.** A project day over 200 KB of extract is split by time into parts, each part is summarized, then the parts are joined. Smaller days use one AI call. Built in step 5.
 
 ## Multiple accounts
 
@@ -92,6 +98,7 @@ Rules:
 
 - `evdnt --days 3` redoes a fixed number of past days; `evdnt --no-open` skips the browser.
 - `evdnt folder <path> <label>` adds another session folder.
+- `evdnt email <address>` adds another email you commit with, such as GitHub’s private noreply address. Built in step 7.
 - `evdnt report week|month|year` prints a report as markdown.
 - `evdnt export` and `evdnt import <file>` move all data as JSON.
 
@@ -365,7 +372,7 @@ Check: run it twice on today; the second run changes nothing. Inspect rows with 
 **7. First run, config and doctor**
 
 ```text
-Read CLAUDE.md and "The first run" in docs/plan.md. When ~/.evdnt/config.json does not exist, make plain `evdnt` do the first run exactly as described: detect everything, one Enter prompt, last 7 days, no other questions. Save to config.json; env vars override it. Add `evdnt folder <path> <label>`. Implement `evdnt doctor` checking config, database connection, AI provider, and the Claude Code sessions folder, with plain-language fixes.
+Read CLAUDE.md and "The first run" in docs/plan.md. When ~/.evdnt/config.json does not exist, make plain `evdnt` do the first run exactly as described: detect everything, one Enter prompt, last 7 days, no other questions. Save to config.json; env vars override it. Add `evdnt folder <path> <label>`. Add `evdnt email <address>`, which saves to an `emails` list in config.json, show it in `--help --all`, and pass that list to readCommits as the extra emails. When a run finds recent commits by someone with the user's git name but an email that is not listed, plain `evdnt` prints one line about it with the exact command to add that email, such as `evdnt email <address>`, so nobody has to run doctor to find out. `evdnt doctor` reports it too. Never add an email by name alone, because a colleague can have the same name. Implement `evdnt doctor` checking config, database connection, AI provider, and the Claude Code sessions folder, with plain-language fixes.
 ```
 
 Check: move `~/.evdnt` aside, run `evdnt`, press Enter once, and your last 7 days are saved. Then `doctor` shows all green.
