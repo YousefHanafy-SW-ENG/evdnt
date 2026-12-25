@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { meta, projects, reports, workItems } from '@evdnt/core';
+import { days, meta, projects, reports, workItems } from '@evdnt/core';
 import { mockAi } from '../../core/test/daily-setup';
 import { createServer } from '../src/server';
 import { addCommit, addProject, createDatabase } from './setup';
@@ -72,7 +72,7 @@ test('the Timeline gets one month with its strip, days, filter and totals', asyn
   expect((await get('/days?month=2026-11')).days).toHaveLength(1);
   expect((await get('/days/2026-12-02')).projects[0].commits).toBe(1);
   expect((await call('GET', '/days/2026-12-20')).status).toBe(404);
-  expect(await get('/status')).toEqual({ lastRunAt: '2026-12-09T10:00:00.000Z', unfinishedDays: 1 });
+  expect(await get('/status')).toMatchObject({ lastRunAt: '2026-12-09T10:00:00.000Z', unfinishedDays: 1 });
 });
 
 test('an empty log gives empty replies', async () => {
@@ -86,7 +86,45 @@ test('an empty log gives empty replies', async () => {
   expect(await get('/projects')).toEqual({ month: null, projects: [] });
   expect(await get('/reports')).toMatchObject({ period: 'month', items: 0, report: null, previous: null, after: null });
   expect(await get('/stats')).toMatchObject({ totals: { items: 0, firstDate: null }, busiestWeekdays: [] });
-  expect(await get('/status')).toEqual({ lastRunAt: null, unfinishedDays: 0 });
+  expect(await get('/status')).toEqual({ lastRunAt: null, unfinishedDays: 0, isAddingOlder: false, revision: '0-0-0-0' });
+});
+
+test('entries from commits are apart from the days', async () => {
+  const { db } = database;
+  const more = [
+    { title: 'Old cart', firstDate: '2026-10-05', lastDate: '2026-10-05', fromCommits: true },
+    { title: 'Old login', lastDate: '2026-10-20', fromCommits: true },
+    { title: 'Hidden old', lastDate: '2026-10-21', fromCommits: true, hidden: true },
+    { title: 'Session', lastDate: '2026-10-25' },
+    // On the same day as an entry from a session.
+    { title: 'Old search', lastDate: '2026-10-25', fromCommits: true },
+  ];
+  await addProject(db, 'old', more);
+  // evdnt writes no summary for a day that only has commits.
+  for (const date of ['2026-10-05', '2026-10-20', '2026-10-21']) await db.update(days).set({ summaryMd: '' }).where(eq(days.date, date));
+  const body = await get('/days?month=2026-10');
+  expect(body.days.map((d: { date: string; items: { title: string }[] }) => [d.date, titles(d.items)])).toEqual([['2026-10-25', ['Session']]]);
+  expect(titles(body.fromCommits)).toEqual(['Old search', 'Old login', 'Old cart']);
+  expect(body.totals.items).toBe(4);
+  expect((await get('/days?month=2026-12')).fromCommits).toEqual([]);
+});
+
+test('the status says when older work is being added, and when something changed', async () => {
+  const { db } = database;
+  const mark = async (pid: number, minutesAgo: number) => {
+    const value = JSON.stringify({ pid, at: Date.now() - minutesAgo * 60_000 });
+    await db.insert(meta).values({ key: 'older_work:a', value }).onConflictDoUpdate({ target: meta.key, set: { value } });
+    return (await get('/status')).isAddingOlder;
+  };
+  expect(await mark(process.pid, 1)).toBe(true);
+  // Stopped with Ctrl+C, or a process that got the same number much later.
+  expect(await mark(2 ** 30, 1)).toBe(false);
+  expect(await mark(process.pid, 90)).toBe(false);
+
+  const { revision } = await get('/status');
+  expect((await get('/status')).revision).toBe(revision);
+  await addProject(db, 'more', [{ title: 'New', lastDate: '2026-10-01' }]);
+  expect((await get('/status')).revision).not.toBe(revision);
 });
 
 test('entries can be filtered, newest first', async () => {
@@ -154,10 +192,9 @@ test('only editable fields with valid values are accepted', async () => {
 test('projects have month counts and can be renamed', async () => {
   const { month, projects: list } = await get('/projects');
   expect(month).toBe('2026-12');
-  // December 2026 starts on a Tuesday, so the 8th is in the second week.
   expect(list).toMatchObject([
-    { name: 'api', client: 'Acme', thisMonth: { items: 1, weeks: [0, 1] }, latest: { title: 'Queue' } },
-    { name: 'shop', thisMonth: { items: 2, weeks: [2, 0] }, months: [{ month: '2026-12', items: 2 }, { month: '2026-11', items: 0 }] },
+    { name: 'api', client: 'Acme', totals: { items: 1 }, months: [{ month: '2026-12', items: 1 }], latest: { title: 'Queue' } },
+    { name: 'shop', totals: { items: 2 }, months: [{ month: '2026-12', items: 2 }, { month: '2026-11', items: 0 }] },
   ]);
   const { body } = await call('PATCH', `/projects/${api.id}`, { name: 'API', client: '' });
   expect(body).toMatchObject({ name: 'API', client: null, color: 2 });

@@ -37,6 +37,25 @@ export function monthTitle(month: string, now = new Date()): string {
   return format(toDate(`${month}-01`), { month: 'long', ...(!isThisYear && { year: 'numeric' }) });
 }
 
+/** `December`, for a place that already names the year. */
+export const monthName = (month: string) => format(toDate(`${month}-01`), { month: 'long' });
+
+/** `Dec` */
+export const shortMonth = (month: string) => toDate(`${month}-01`).toLocaleDateString('en-US', { month: 'short' });
+
+/** `January to December`, `December 2025 to March 2026`, or only `December`. */
+export function monthRange(first: string, last: string, now = new Date()): string {
+  if (first === last) return monthTitle(last, now);
+  if (first.slice(0, 4) === last.slice(0, 4)) return `${monthName(first)} to ${monthTitle(last, now)}`;
+  return `${monthName(first)} ${first.slice(0, 4)} to ${monthName(last)} ${last.slice(0, 4)}`;
+}
+
+/** The given month and the ones before it, oldest first. */
+export function lastMonths(end: string, count: number): string[] {
+  const [year, number] = end.split('-').map(Number) as [number, number];
+  return Array.from({ length: count }, (_, i) => localDay(new Date(year, number - count + i, 1, 12)).slice(0, 7));
+}
+
 export function daysInMonth(month: string): number {
   const [year, number] = month.split('-').map(Number) as [number, number];
   return new Date(year, number, 0).getDate();

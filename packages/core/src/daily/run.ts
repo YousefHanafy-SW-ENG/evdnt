@@ -19,7 +19,17 @@ import {
 } from '../git/index';
 import { expandHome } from '../home';
 import { redact } from '../redact/index';
-import { getHistory, groupByMonth, HISTORY_DAYS, setHistory, writeMonth, type CommitMonth, type History } from './history';
+import {
+  clearOlderWork,
+  getHistory,
+  groupByMonth,
+  HISTORY_DAYS,
+  markOlderWork,
+  setHistory,
+  writeMonth,
+  type CommitMonth,
+  type History,
+} from './history';
 import { commitKey, findChangedDays, type DayInput, type SessionOfDay } from './inputs';
 import { isTouched, itemsBeforeDay, toText } from './items';
 import { acquireRunLock } from './lock';
@@ -325,6 +335,8 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
   const readyBefore = anyItem || lastDays.length === 0 ? recentStart : addDays(lastDays.at(-1)!, -6);
   let isReady = false;
   for (const { date, input, month } of older) {
+    // The open dashboard shows this, and looks for new entries while it is there.
+    if (!stopped) await markOlderWork(db, machine);
     if (!isReady && !stopped && date < readyBefore) {
       isReady = true;
       onEvent({ type: 'ready' });
@@ -339,6 +351,7 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
     } else if (input) await runDay(input);
     else await runMonth(month);
   }
+  await clearOlderWork(db, machine);
   await writeReports();
 
   const isAllRead = !isIncomplete && areMonthsDone && oldStart !== undefined;

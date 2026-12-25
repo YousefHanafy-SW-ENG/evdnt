@@ -3,6 +3,7 @@ import {
   dayWindow,
   days,
   findReport,
+  isAddingOlderWork,
   listMeta,
   loadPeriodWork,
   localDate,
@@ -19,7 +20,7 @@ import {
   type ReportPeriod,
   type ReportTarget,
 } from '@evdnt/core';
-import { and, asc, desc, eq, gte, lt, lte, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, lt, lte, max, or, sql, type SQL } from 'drizzle-orm';
 import { notFound } from './errors';
 import type {
   Day,
@@ -48,9 +49,13 @@ export async function getStatus(db: Database): Promise<StatusReply> {
   const { visible } = await loadProjects(db);
   const runs = [...(await listMeta(db, 'last_run_at:')).values()].sort();
   const unfinished = await loadUnfinished(db);
+  const [saved] = await db.select({ items: count(), at: max(workItems.updatedAt) }).from(workItems);
+  const [dayRows] = await db.select({ days: count() }).from(days);
   return {
     lastRunAt: runs.at(-1) ?? null,
     unfinishedDays: [...unfinished.values()].filter(({ projectId }) => visible.has(projectId)).length,
+    isAddingOlder: await isAddingOlderWork(db),
+    revision: [dayRows!.days, unfinished.size, saved!.items, saved!.at?.getTime() ?? 0].join('-'),
   };
 }
 
@@ -66,11 +71,22 @@ export async function getDays(
     .filter(([date]) => monthOf(date) === shown)
     .map(([date, { items, stars }]) => ({ date, items, stars }))
     .sort((a, b) => a.date.localeCompare(b.date));
+  const list = shown ? await loadDays(db, `${shown}-01`, `${shown}-31`, project) : [];
+  const commitDays = await loadCommitDays(db);
   return {
     month: shown,
     totals: { items: sum(strip.map((d) => d.items)), activeDays: strip.length },
     strip,
-    days: shown ? await loadDays(db, `${shown}-01`, `${shown}-31`, project) : [],
+    days: list
+      .map((day) => ({
+        ...day,
+        projects: day.projects.filter(
+          (p) => p.summary || p.unfinished || !commitDays.has(`${day.date}:${p.project.id}`),
+        ),
+        items: day.items.filter((item) => !item.fromCommits),
+      }))
+      .filter((day) => day.items.length + day.projects.length > 0),
+    fromCommits: list.flatMap((day) => day.items.filter((item) => item.fromCommits)),
     months,
     projects: [...visible.values()],
   };
@@ -113,17 +129,9 @@ export async function getProjects(db: Database, hidden: boolean): Promise<Projec
   const visibleWork = await loadWork(db);
   const work = hidden ? await loadWork(db, true) : visibleWork;
   const lastDate = [...countDays(visibleWork).keys()].sort().at(-1);
-  const month = lastDate ? monthOf(lastDate) : null;
   const list = rows.filter((p) => p.hidden === hidden).map((row): Project => {
     const activity = countDays(work, row.id);
     const months = countMonths(activity);
-    const weeks = Array<number>(lastDate ? weekOfMonth(lastDate) + 1 : 0).fill(0);
-    for (const [date, { items }] of activity) {
-      // A hidden project can have later work than the listed ones.
-      const week = weekOfMonth(date);
-      if (monthOf(date) === month) weeks[week] = (weeks[week] ?? 0) + items;
-    }
-    for (let i = 0; i < weeks.length; i++) weeks[i] ??= 0;
     const latest = work.items.find((i) => i.projectId === row.id);
     return {
       ...all.get(row.id)!,
@@ -131,14 +139,13 @@ export async function getProjects(db: Database, hidden: boolean): Promise<Projec
       repoKey: row.repoKey,
       hidden: row.hidden,
       totals: { items: sum(months.map((m) => m.items)), activeDays: activity.size },
-      thisMonth: { items: sum(weeks), weeks },
       months,
       latest: latest ? { id: latest.id, title: latest.title, date: latest.date } : null,
     };
   });
   // The one worked on last comes first.
   list.sort((a, b) => (b.latest?.date ?? '').localeCompare(a.latest?.date ?? '') || a.color - b.color);
-  return { month, projects: list };
+  return { month: lastDate ? monthOf(lastDate) : null, projects: list };
 }
 
 export async function getProject(db: Database, id: string): Promise<Project> {
@@ -466,6 +473,16 @@ async function loadCommits(db: Database, first: string, last: string): Promise<M
   return counts;
 }
 
+/** The project days that have an entry from commits, also a hidden one, as `date:projectId`. */
+async function loadCommitDays(db: Database): Promise<Set<string>> {
+  const rows = await db
+    .select({ date: days.date, projectId: days.projectId })
+    .from(workItems)
+    .innerJoin(days, eq(days.id, workItems.dayId))
+    .where(eq(workItems.fromCommits, true));
+  return new Set(rows.map(({ date, projectId }) => `${date}:${projectId}`));
+}
+
 /** By `date:projectId`. */
 async function loadUnfinished(db: Database) {
   const marks = await listMeta(db, 'unfinished:');
@@ -475,12 +492,6 @@ async function loadUnfinished(db: Database) {
       return [`${date}:${projectId}`, { projectId, reason }];
     }),
   );
-}
-
-/** 0 for the week with the first day of the month. Weeks start on Sunday. */
-function weekOfMonth(date: string): number {
-  const firstWeekday = dayWindow(`${monthOf(date)}-01`).start.getDay();
-  return Math.floor((Number(date.slice(8)) - 1 + firstWeekday) / 7);
 }
 
 const sum = (numbers: number[]) => numbers.reduce((total, n) => total + n, 0);

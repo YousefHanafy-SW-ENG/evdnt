@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
   commits,
   days,
+  isAddingOlderWork,
   meta,
   openDatabase,
   previewHistory,
@@ -287,6 +288,20 @@ describe('a log that exists already', () => {
     expect(ai.mergeInputs).toHaveLength(1);
     expect((await items()).map((i) => i.title)).toEqual(['2026-03-02', '2026-03-09']);
   });
+});
+
+test('while older days are written, the dashboard can see it', async () => {
+  work('2026-01-20', '2026-03-09');
+  const seen: [string, boolean][] = [];
+  const isAdding = () => withDb(isAddingOlderWork);
+  ai.onDay = async (input) => {
+    seen.push([/work on (\S+)/.exec(input)![1]!, await isAdding()]);
+    return [item('Work')];
+  };
+  await run({ history: 365 });
+  expect(seen).toEqual([['2026-03-09', false], ['2026-01-20', true]]);
+  expect(await isAdding()).toBe(false);
+  expect(await metaValue('older_work:')).toBeUndefined();
 });
 
 test('work that goes on for days becomes one entry when evdnt goes back in time', async () => {

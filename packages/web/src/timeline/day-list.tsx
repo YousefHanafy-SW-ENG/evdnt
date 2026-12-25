@@ -2,12 +2,15 @@ import type { Day, WorkItem } from '@evdnt/server/types';
 import { useEffect, useRef, type MouseEvent } from 'react';
 import { Link } from 'react-router';
 import { ProjectDot } from '@/components/project-dot';
-import { dayTitle } from '@/lib/dates';
+import { dayTitle, monthTitle } from '@/lib/dates';
+import { useIsAddingOlder } from '@/lib/queries';
 import { itemMeta } from './item-meta';
 import type { TimelineUrl } from './use-timeline-url';
 
 interface DayListProps {
   days: Day[];
+  /** Entries of this month that belong to no exact day. */
+  fromCommits: WorkItem[];
   month: string;
   url: TimelineUrl;
   /** The entry that is open beside the list. */
@@ -16,7 +19,8 @@ interface DayListProps {
   onOpenByKeyboard: () => void;
 }
 
-export function DayList({ days, month, url, selectedId, onOpenByKeyboard }: DayListProps) {
+export function DayList({ days, fromCommits, ...list }: DayListProps) {
+  const { month, url } = list;
   // After a refresh, or from a link or a search, the open entry can be far down the list. The list of
   // another month can come later than the address, so this waits until the row is there.
   const scrolledTo = useRef<string>(undefined);
@@ -26,7 +30,7 @@ export function DayList({ days, month, url, selectedId, onOpenByKeyboard }: DayL
     if (!row) return;
     if (!url.isFromList) row.scrollIntoView({ block: 'nearest' });
     scrolledTo.current = url.item;
-  }, [url.item, url.isFromList, days]);
+  }, [url.item, url.isFromList, days, fromCommits]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -34,22 +38,40 @@ export function DayList({ days, month, url, selectedId, onOpenByKeyboard }: DayL
         <section key={day.date}>
           <h2 className="text-base font-semibold">{dayTitle(day.date)}</h2>
           <DaySummary day={day} />
-          <ul className="-mx-3 mt-2 flex flex-col gap-0.5">
-            {day.items.map((item) => (
-              <li key={item.id}>
-                <ItemRow
-                  item={item}
-                  to={url.urlWith({ month, item: item.id })}
-                  isSelected={item.id === selectedId}
-                  // A click with the mouse has a detail of 1 or more; Enter has 0.
-                  onClick={(event) => event.detail === 0 && onOpenByKeyboard()}
-                />
-              </li>
-            ))}
-          </ul>
+          <ItemList items={day.items} {...list} />
         </section>
       ))}
+      {fromCommits.length > 0 && (
+        <section>
+          <h2 className="text-base font-semibold">Earlier in {monthTitle(month)}, from commits</h2>
+          <p className="mt-0.5 text-[15px] text-muted-foreground">
+            There are no sessions left from this time. evdnt wrote these from a whole month of commits, so they have no
+            exact day.
+          </p>
+          <ItemList items={fromCommits} {...list} />
+        </section>
+      )}
     </div>
+  );
+}
+
+type ItemListProps = Omit<DayListProps, 'days' | 'fromCommits'> & { items: WorkItem[] };
+
+function ItemList({ items, month, url, selectedId, onOpenByKeyboard }: ItemListProps) {
+  return (
+    <ul className="-mx-3 mt-2 flex flex-col gap-0.5">
+      {items.map((item) => (
+        <li key={item.id}>
+          <ItemRow
+            item={item}
+            to={url.urlWith({ month, item: item.id })}
+            isSelected={item.id === selectedId}
+            // A click with the mouse has a detail of 1 or more; Enter has 0.
+            onClick={(event) => event.detail === 0 && onOpenByKeyboard()}
+          />
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -58,6 +80,7 @@ export const rowId = (itemId: string) => `entry-${itemId}`;
 function DaySummary({ day }: { day: Day }) {
   const written = day.projects.filter((p) => p.summary);
   const unfinished = day.projects.filter((p) => p.unfinished);
+  const isAddingOlder = useIsAddingOlder();
   return (
     <div className="mt-0.5 text-[15px] text-muted-foreground">
       {written.map(({ project, summary }) => (
@@ -68,7 +91,8 @@ function DaySummary({ day }: { day: Day }) {
       ))}
       {unfinished.map(({ project, unfinished: reason }) => (
         <p key={project.id}>
-          {project.name} has no new text yet: {reason} The next evdnt tries again.
+          {project.name} has no new text yet: {reason}
+          {!isAddingOlder && ' The next evdnt tries again.'}
         </p>
       ))}
       {day.items.length === 0 && written.length + unfinished.length === 0 && <p>No entries on this day.</p>}

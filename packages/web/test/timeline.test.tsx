@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { DaysReply, ItemPatch, WorkItem } from '@evdnt/server/types';
+import type { DaysReply, ItemPatch, StatusReply, WorkItem } from '@evdnt/server/types';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -37,6 +37,8 @@ const newItem = (id: string, title: string): WorkItem => ({
 let items: WorkItem[];
 let patches: ItemPatch[];
 let failure: string | undefined;
+let months: DaysReply['months'];
+let status: StatusReply;
 
 /** A server with one day in December 2026. */
 async function answer(path: string, init?: RequestInit): Promise<Response> {
@@ -48,19 +50,21 @@ async function answer(path: string, init?: RequestInit): Promise<Response> {
     items = items.map((item) => (url.pathname.endsWith(item.id) ? { ...item, ...patch } : item));
     return Response.json(items.find((item) => url.pathname.endsWith(item.id)));
   }
-  if (url.pathname === '/api/status') return Response.json({ lastRunAt: null, unfinishedDays: 0 });
+  if (url.pathname === '/api/status') return Response.json(status);
   const listed = items.filter((item) => !item.hidden);
   const totals = { items: listed.length, activeDays: 1 };
+  const ofDay = listed.filter((item) => !item.fromCommits);
   const day = { project: shop, summary: 'A good day.', commits: 1, unfinished: null };
   const reply: DaysReply =
     items.length === 0
-      ? { month: null, totals: { items: 0, activeDays: 0 }, strip: [], days: [], months: [], projects: [] }
+      ? { month: null, totals: { items: 0, activeDays: 0 }, strip: [], days: [], fromCommits: [], months: [], projects: [] }
       : {
-          month: '2026-12',
+          month: url.searchParams.get('month') ?? '2026-12',
           totals,
           strip: [{ date: '2026-12-02', items: listed.length, stars: 0 }],
-          days: [{ date: '2026-12-02', projects: [day], items: listed }],
-          months: [{ month: '2026-12', ...totals }, { month: '2026-10', items: 1, activeDays: 1 }],
+          days: ofDay.length > 0 ? [{ date: '2026-12-02', projects: [day], items: ofDay }] : [],
+          fromCommits: listed.filter((item) => item.fromCommits),
+          months: [{ month: '2026-12', ...totals }, ...months],
           projects: [shop],
         };
   return Response.json(reply);
@@ -84,13 +88,18 @@ beforeEach(() => {
   items = [newItem('a', 'Cart'), newItem('b', 'Login')];
   patches = [];
   failure = undefined;
+  months = [{ month: '2026-10', items: 1, activeDays: 1 }, { month: '2025-12', items: 4, activeDays: 2 }];
+  status = { lastRunAt: null, unfinishedDays: 0, isAddingOlder: false, revision: '1' };
   vi.stubGlobal('fetch', vi.fn(answer));
   const list = { matches: false, addEventListener: () => {}, removeEventListener: () => {} };
   vi.stubGlobal('matchMedia', () => list);
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('scrollTo', () => {});
   Element.prototype.scrollIntoView = () => {};
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -103,6 +112,63 @@ test('shows the month, and the newest entry beside the list', async () => {
   // The step skips November, because it has no work.
   expect(screen.getByRole('link', { name: /Previous month, October/ })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Next month' })).toHaveProperty('disabled', true);
+});
+
+test('the month heading lists every month with work, by year', async () => {
+  const { router, user } = open('/?project=p1');
+  await user.click(await screen.findByRole('button', { name: 'December' }));
+  expect(screen.getAllByRole('group').map((g) => g.getAttribute('aria-label')).filter(Boolean)).toEqual(['2026', '2025']);
+  expect(screen.getAllByRole('menuitemradio').map((option) => option.textContent)).toEqual([
+    'December 2 entries', 'October 1 entry', 'December 4 entries',
+  ]);
+  expect(screen.getByRole('menuitemradio', { checked: true }).textContent).toBe('December 2 entries');
+  await user.click(screen.getByRole('menuitemradio', { name: 'October 1 entry' }));
+  // The project filter stays.
+  await waitFor(() => expect(router.state.location.search).toBe('?month=2026-10&project=p1'));
+});
+
+test('the end of a month leads to the one before it', async () => {
+  const { router, user } = open();
+  await user.click(await screen.findByRole('link', { name: 'Go to October 1 entry' }));
+  expect(router.state.location.search).toBe('?month=2026-10');
+  await screen.findByRole('link', { name: 'Go to December 2025 4 entries' });
+  expect(document.activeElement?.id).toBe('content');
+});
+
+test('a log of one month has no way to other months', async () => {
+  months = [];
+  open();
+  await screen.findByRole('heading', { name: 'December' });
+  for (const name of [/month/, 'December']) expect(screen.queryByRole('button', { name })).toBeNull();
+  expect(screen.queryByRole('link', { name: /Go to/ })).toBeNull();
+});
+
+test('entries from commits come after the days', async () => {
+  items = [{ ...newItem('c', 'Old cart'), fromCommits: true }, newItem('a', 'Cart')];
+  open();
+  await screen.findByRole('heading', { name: 'Earlier in December, from commits' });
+  const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
+  expect(headings.slice(0, 2)).toEqual(['Wednesday 2 December', 'Earlier in December, from commits']);
+  const rows = screen.getAllByRole('link').filter((link) => link.id.startsWith('entry-'));
+  expect(rows.map((row) => row.id)).toEqual(['entry-a', 'entry-c']);
+});
+
+test('older months appear by themselves while evdnt adds them', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  status = { ...status, isAddingOlder: true };
+  open();
+  await screen.findByText('Adding older months');
+  await screen.findByRole('link', { name: 'Go to October 1 entry' });
+  months = [{ month: '2026-11', items: 3, activeDays: 1 }, ...months];
+  status = { ...status, revision: '2' };
+  await vi.advanceTimersByTimeAsync(5000);
+  await screen.findByRole('link', { name: 'Go to November 3 entries' });
+  status = { ...status, isAddingOlder: false };
+  await vi.advanceTimersByTimeAsync(5000);
+  await waitFor(() => expect(screen.queryByText('Adding older months')).toBeNull());
+  const calls = vi.mocked(fetch).mock.calls.length;
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(vi.mocked(fetch).mock.calls.length).toBe(calls);
 });
 
 test('the open entry is in the address', async () => {
@@ -143,7 +209,7 @@ test('warns before changes are lost', async () => {
 test('says when an entry comes from commits only', async () => {
   const [first, ...rest] = items;
   items = [{ ...first!, fromCommits: true }, ...rest];
-  open();
+  open('/?item=a');
   await screen.findByText(/^Written from your git commits/);
   expect(screen.getAllByText('shop, bug fix, from commits').length).toBeGreaterThan(0);
 });

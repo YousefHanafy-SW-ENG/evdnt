@@ -5,6 +5,7 @@ import { mockAi } from '../../core/test/daily-setup';
 import { runDashboard } from '../src/dashboard';
 import { addSampleData } from '../src/demo/sample-data';
 import { createServer as createApi, startServer } from '../src/server';
+import type { Project } from '../src/types';
 import { createDatabase } from './setup';
 
 let database: Awaited<ReturnType<typeof createDatabase>>;
@@ -78,30 +79,30 @@ test('takes the next port when a dashboard shows another database', async () => 
   expect(Number(opened[0]!.split(':').at(-1))).toBeGreaterThan(port);
 });
 
-test('the demo has the numbers of the design', async () => {
+test('the demo has the December of the design, in a full year', async () => {
   await addSampleData(database.db);
   const app = await createApi({ db: database.db, ai: mockAi() });
   cleanups.push(() => app.close());
   const get = async (url: string) => (await app.inject({ url, headers: { host: 'localhost' } })).json();
-  const count = (list: { name?: string; project?: { name: string }; items: number }[]) =>
-    list.map((e) => [e.name ?? e.project?.name, e.items]);
 
   const days = await get('/api/days');
   expect(days).toMatchObject({ month: '2026-12', totals: { items: 33, activeDays: 16 } });
   expect(days.strip.filter((d: { stars: number }) => d.stars > 0)).toHaveLength(5);
   const stats = await get('/api/stats');
-  expect(stats.totals).toEqual({ items: 82, activeDays: 53, stars: 5, firstDate: '2026-10-04' });
-  expect(count(stats.byProject)).toEqual([['bookshop', 36], ['fleet-api', 32], ['evdnt', 14]]);
-  expect(count(stats.byType)).toEqual([
-    ['Feature', 34], ['Bug fix', 19], ['Performance', 11], ['Architecture', 10], ['Integration', 8],
+  expect(stats.totals).toMatchObject({ stars: 5, firstDate: '2025-12-29' });
+  const { month, projects } = await get('/api/projects');
+  expect(month).toBe('2026-12');
+  expect(projects.map((p: Project) => [p.name, p.months[0]!.items, p.months.at(-1)!.month])).toEqual([
+    ['evdnt', 14, '2026-12'],
+    ['bookshop', 11, '2025-12'],
+    ['fleet-api', 8, '2026-03'],
   ]);
-  expect(count(stats.byTech.slice(0, 5))).toEqual([
-    ['TypeScript', 38], ['Node.js', 35], ['PostgreSQL', 22], ['Flutter', 19], ['SQLite', 12],
-  ]);
-  const { projects } = await get('/api/projects');
-  expect(projects.map((p: { name: string; thisMonth: object }) => [p.name, p.thisMonth])).toEqual([
-    ['evdnt', { items: 14, weeks: [2, 4, 4, 4] }],
-    ['bookshop', { items: 11, weeks: [2, 3, 4, 2] }],
-    ['fleet-api', { items: 8, weeks: [2, 2, 2, 2] }],
-  ]);
+
+  expect(days.months).toHaveLength(13);
+  expect(days.months.every((m: { items: number }) => m.items > 0)).toBe(true);
+  expect(days.fromCommits).toEqual([]);
+  // Older months have only commits, and September has both.
+  expect(await get('/api/days?month=2026-05')).toMatchObject({ days: [] });
+  const september = await get('/api/days?month=2026-09');
+  expect([september.days.length, september.fromCommits.length]).toEqual([5, 4]);
 });

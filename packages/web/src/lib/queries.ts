@@ -7,6 +7,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 import {
   ApiError,
   generateReport,
@@ -57,8 +58,35 @@ export function watchWindowFocus(): void {
   });
 }
 
+/** Asks again every few seconds while evdnt is adding older months. */
 export const useStatus = () =>
-  useQuery({ queryKey: ['status'], queryFn: ({ signal }) => getStatus(signal) });
+  useQuery({
+    queryKey: ['status'],
+    queryFn: ({ signal }) => getStatus(signal),
+    refetchInterval: ({ state }) => (state.data?.isAddingOlder ? 4000 : false),
+  });
+
+/** False when the server does not answer, because then evdnt was stopped. */
+export function useIsAddingOlder(): boolean {
+  const { data, isError } = useStatus();
+  return data?.isAddingOlder === true && !isError;
+}
+
+/** Shows older work as soon as evdnt has added it. Used once, around every screen. */
+export function useRefreshWhileAdding(): void {
+  const client = useQueryClient();
+  const { data } = useStatus();
+  const before = useRef(data);
+  useEffect(() => {
+    const old = before.current;
+    before.current = data;
+    if (!old || !data || !(old.isAddingOlder || data.isAddingOlder)) return;
+    if (old.revision === data.revision && old.isAddingOlder === data.isAddingOlder) return;
+    // An edit on its way reads everything again by itself. Now it would flash the old value.
+    if (client.isMutating({ mutationKey: ['edit-item'] }) > 0) return;
+    void client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'status' });
+  }, [client, data]);
+}
 
 /** While another month loads, the last one stays on the screen. */
 export const useDays = (filter: { month?: string; project?: string }) =>
@@ -134,10 +162,7 @@ export function useEditProject() {
         (old) =>
           old && {
             ...old,
-            projects: old.projects.map((p) =>
-              // The counts of the reply can be about another month, so they wait for the refresh.
-              p.id === saved.id ? { ...p, name: saved.name, client: saved.client, hidden: saved.hidden } : p,
-            ),
+            projects: old.projects.map((p) => (p.id === saved.id ? saved : p)),
           },
       );
       // Kept answers of other screens would flash the hidden entries once more.
@@ -189,9 +214,10 @@ export function useEditItem() {
 }
 
 function changeItems(reply: DaysReply, change: (item: WorkItem) => WorkItem): DaysReply {
-  const days = reply.days.map((day) => ({
-    ...day,
-    items: day.items.map(change).filter((item) => !item.hidden),
-  }));
-  return { ...reply, days };
+  const changeAll = (items: WorkItem[]) => items.map(change).filter((item) => !item.hidden);
+  return {
+    ...reply,
+    days: reply.days.map((day) => ({ ...day, items: changeAll(day.items) })),
+    fromCommits: changeAll(reply.fromCommits),
+  };
 }

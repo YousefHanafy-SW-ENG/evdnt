@@ -14,26 +14,29 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { longDay, monthTitle, plural } from '@/lib/dates';
-import { projectColor } from '@/lib/project-color';
+import { longDay, monthRange, plural } from '@/lib/dates';
 import { useEditProject } from '@/lib/queries';
 import { cn } from '@/lib/utils';
+import { MonthBars } from './month-bars';
 import { ProjectForm } from './project-form';
 
 interface ProjectCardProps {
   project: Project;
-  month: string | null;
-  mostPerWeek: number;
+  /** The months of the bars, oldest first. Empty when no project has work. */
+  shown: string[];
+  mostPerMonth: number;
   /** The address points to this project, for example after a search. */
   isLinked: boolean;
 }
 
-export function ProjectCard({ project, month, mostPerWeek, isLinked }: ProjectCardProps) {
+export function ProjectCard({ project, shown, mostPerMonth, isLinked }: ProjectCardProps) {
   const [isEditing, setIsEditing] = useState(false);
   const card = useRef<HTMLElement>(null);
   const location = useLocation();
   const id = useId();
-  const { name, latest, hidden, thisMonth, totals } = project;
+  const { name, latest, hidden, totals } = project;
+  // Newest first. A month whose days still wait for their text has no entries yet.
+  const months = project.months.filter((m) => m.items > 0);
 
   // `location.key` is new for every visit, so finding the same project twice works too.
   useEffect(() => {
@@ -67,15 +70,10 @@ export function ProjectCard({ project, month, mostPerWeek, isLinked }: ProjectCa
       <p className="mt-1 text-sm break-words text-muted-foreground">{project.client ?? 'Personal'}</p>
       <p className="font-mono text-sm break-all text-muted-foreground">{project.repoKey}</p>
 
-      {month ? (
-        <>
-          <WeekBars project={project} month={month} mostPerWeek={mostPerWeek} />
-          <p className="mt-3">
-            {plural(thisMonth.items, 'piece', 'pieces')} of work in {monthTitle(month)}
-          </p>
-        </>
-      ) : (
-        <p className="mt-6">{plural(totals.items, 'piece', 'pieces')} of work</p>
+      {shown.length > 0 && <MonthBars project={project} shown={shown} mostPerMonth={mostPerMonth} />}
+      <p className="mt-3">{plural(totals.items, 'piece', 'pieces')} of work</p>
+      {months.length > 0 && (
+        <p className="text-sm text-muted-foreground">{monthRange(months.at(-1)!.month, months[0]!.month)}</p>
       )}
       <p className="my-[18px] border-t pt-[18px] text-[15px] break-words">
         <span className="text-muted-foreground">{latest ? `Latest, ${longDay(latest.date)}` : 'No entries yet'}</span>
@@ -96,31 +94,6 @@ export function ProjectCard({ project, month, mostPerWeek, isLinked }: ProjectCa
       <OnOffSwitch project={project} describedBy={`${id}name`} />
       <ProjectForm project={project} isOpen={isEditing} onClose={() => setIsEditing(false)} />
     </article>
-  );
-}
-
-/** One bar per week. The label says the same in words. */
-function WeekBars({ project, month, mostPerWeek }: { project: Project; month: string; mostPerWeek: number }) {
-  const { weeks } = project.thisMonth;
-  const text = weeks.map((items, i) => `week ${i + 1}: ${items}`).join(', ');
-  return (
-    <div
-      role="img"
-      aria-label={`Pieces of work per week in ${monthTitle(month)}, ${text}`}
-      className={cn('mt-6 flex h-18 items-end gap-2 transition-opacity', project.hidden && 'opacity-40')}
-    >
-      {weeks.map((items, i) => (
-        <span
-          key={i}
-          className="min-w-0 flex-1 rounded-md"
-          style={
-            items > 0
-              ? { height: `${(items / mostPerWeek) * 100}%`, background: projectColor(project) }
-              : { height: 4, background: 'var(--sel)' }
-          }
-        />
-      ))}
-    </div>
   );
 }
 

@@ -77,8 +77,10 @@ export interface DaysReply {
   totals: { items: number; activeDays: number };
   /** The month strip: every active day, oldest first. */
   strip: { date: string; items: number; stars: number }[];
-  /** Newest first. */
+  /** Newest first. Without the entries in `fromCommits`, and without days that have nothing else. */
   days: Day[];
+  /** Entries written from the commits of a whole month, so they belong to no exact day. Newest first. */
+  fromCommits: WorkItem[];
   /** Every month with work, newest first. */
   months: MonthCount[];
   /** For the project filter. */
@@ -113,11 +115,6 @@ export interface Project extends ProjectRef {
   repoKey: string;
   hidden: boolean;
   totals: { items: number; activeDays: number };
-  /**
-   * Entries in `ProjectsReply.month`, in total and per calendar week (from Sunday), up to the last
-   * week in which any project has work.
-   */
-  thisMonth: { items: number; weeks: number[] };
   /** Every month with work, newest first. */
   months: MonthCount[];
   latest: { id: string; title: string; date: string } | null;
@@ -125,7 +122,7 @@ export interface Project extends ProjectRef {
 
 /** `GET /api/projects?hidden=` */
 export interface ProjectsReply {
-  /** The last month with work in the whole log. */
+  /** The last month with work in the whole log. The bars of every project end here. */
   month: string | null;
   projects: Project[];
 }
@@ -234,6 +231,10 @@ export interface StatusReply {
   lastRunAt: string | null;
   /** How many project days still wait for their text. */
   unfinishedDays: number;
+  /** evdnt is running and still writes older days and months. */
+  isAddingOlder: boolean;
+  /** Another text whenever a day or an entry was added or changed. */
+  revision: string;
 }
 
 export type ErrorCode =

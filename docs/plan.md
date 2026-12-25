@@ -147,7 +147,7 @@ Seven tables, one Drizzle schema for one local SQLite file. Ids are UUIDv7 strin
 | `days` | id, date, project\_id, summary\_md, created\_at | One row per date and project; the Timeline joins them |
 | `work_items` | id, project\_id, day\_id, title, type, problem, what\_i\_did, result, interview\_story, interview\_question, resume\_bullet, tech (JSON), skills (JSON), star, used\_in\_interview, hidden, from\_commits, edited\_fields (JSON), first\_date, last\_date, updated\_at | The career layer; multi-day work updates `last_date`; fields you edited by hand are listed in edited\_fields and never overwritten |
 | `reports` | id, period (week, month, year), period\_start, headline, highlights, learned, next, source\_hash, edited, settled, created\_at | The markdown is made from the parts. `source_hash` shows whether there is new work; `edited` stops regeneration overwriting your changes; `settled` means that the period is over and its last version is written |
-| `meta` | key, value | `last_run_at` per laptop and session folder; how far back the log goes on this laptop, and whether that is done; the project of each repo folder, and the older addresses of a project; for each project day, a hash of the saved work and an `unfinished` mark; the text of an entry before its last merge |
+| `meta` | key, value | `last_run_at` per laptop and session folder; how far back the log goes on this laptop, and whether that is done; the project of each repo folder, and the older addresses of a project; for each project day, a hash of the saved work and an `unfinished` mark; the text of an entry before its last merge; which process is writing older days right now, for the “Adding older months” line |
 
 Rule: `sessions` and `commits` are never edited by hand. If you continue an old session, evdnt captures it again and refreshes that day. `days`, `work_items` and `reports` are editable in the dashboard.
 
@@ -237,8 +237,11 @@ The charts on Stats and Projects are plain CSS, without a chart library: they ar
 **Screens (v1)**
 
 - **Today / Timeline:** a list of days, newest first; each day shows its summary and work items; filter by project; a clicked item opens beside the list.
+  - **Months:** it shows one month at a time. The month heading is a menu with every month that has work and its number of entries, grouped by year, with arrows next to it. The end of a month links to the one before it. A log of one month has neither.
+  - **Entries from commits** come after the days, under “Earlier in September, from commits”, because they are written from a whole month and have no exact day.
+  - **Older months on their way:** while a run goes back in time, Timeline and Projects show “Adding older months” and refresh by themselves when new entries arrive. The line goes away when the run ends or is stopped.
 - **Work item (beside the Timeline, its own page on phones):** problem, what I did, result, interview story, resume bullet, tech and skills; edit any field by hand; toggles for Star story and Used in interview; hide.
-- **Projects:** each project with its items and totals; rename, set client, hide.
+- **Projects:** each project with all its work: total entries, first and last month, and one bar for each of the last 12 months, up to the last month with work in the log. A bar opens that month on the Timeline, filtered to the project. Also the latest entry; rename, set client, hide. This replaces the bars per week in the design, which only showed the current month.
 - **Interview prep:** starred stories, each beside the interview question it answers; filter by skill; mark as used.
 - **Resume bullets:** tick bullets and a CV section builds itself beside the list; filter by project; copy the section.
 - **Reports:** week, month and year rollups; generate, edit, regenerate, copy as markdown. Weeks start on Sunday. The current period can be generated any time and shows that it is still in progress; after it ends, `evdnt` writes it once more. When there is new work since, the page offers Regenerate. The server writes a report in the background and shares the run lock with `evdnt`.
@@ -248,13 +251,13 @@ The charts on Stats and Projects are plain CSS, without a chart library: they ar
 
 **API (Fastify, `/api`)**
 
-- `GET /days`, `GET /days/:date`
+- `GET /days` (one month; entries from commits are in `fromCommits`, apart from the days), `GET /days/:date`
 - `GET /items` (filters: project, tech, skill, star), `GET /items/:id`, `PATCH /items/:id`
 - Entries have no commit count, although the design shows one: evdnt does not know which commit belongs to which entry. Commits are counted per project and day.
 - `GET /projects`, `PATCH /projects/:id`
 - `GET /reports?period=&date=`, `POST /reports/:period/generate`, `PATCH /reports/:id`
 - `GET /stats`
-- `GET /search?q=`, `GET /status` (last run, for the sidebar)
+- `GET /search?q=`, `GET /status` (last run, for the sidebar; whether older months are being added, and a `revision` that changes with the log)
 - `GET /items?hidden=true` and `GET /projects?hidden=true` list what is hidden, to unhide it
 
 ## Running it

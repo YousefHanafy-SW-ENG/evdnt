@@ -2,6 +2,7 @@ import type { WorkItem } from '@evdnt/server/types';
 import { Dialog } from 'radix-ui';
 import { useRef, type KeyboardEvent } from 'react';
 import { Link } from 'react-router';
+import { AddingOlder } from '@/components/adding-older';
 import { EmptyState, ErrorState, Skeleton, StaleNote } from '@/components/states';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api';
@@ -13,7 +14,8 @@ import { useIsPhone } from '@/lib/use-phone';
 import { cn } from '@/lib/utils';
 import { DayList, rowId } from './day-list';
 import { ItemPanel } from './item-panel';
-import { MonthHeader } from './month-header';
+import { MonthHeader, previousMonth } from './month-header';
+import { PreviousMonth } from './previous-month';
 import { ProjectFilter } from './project-filter';
 import { useTimelineUrl } from './use-timeline-url';
 
@@ -25,7 +27,7 @@ export function TimelinePage() {
   const days = useDays({ month: url.month, project: url.project });
   usePageTitle('Timeline');
 
-  const listed = days.data?.days.flatMap((day) => day.items) ?? [];
+  const listed = days.data ? [...days.data.days.flatMap((day) => day.items), ...days.data.fromCommits] : [];
   // An entry from a link can be hidden or from another month. Then it is read by itself.
   const inList = listed.find((item) => item.id === url.item);
   const single = useItem(url.item ?? '', url.item !== undefined && days.isSuccess && !days.isPlaceholderData && !inList);
@@ -44,6 +46,7 @@ export function TimelinePage() {
           Use Claude Code on a project, then run <code className="text-foreground">evdnt</code> in your terminal at
           the end of the day. Your work shows up here.
         </p>
+        <AddingOlder />
       </EmptyState>
     );
   }
@@ -73,7 +76,7 @@ export function TimelinePage() {
         className={cn('mt-6 flex items-start gap-8 transition-opacity', days.isPlaceholderData && 'opacity-60')}
       >
         <div className="min-w-0 flex-[1_1_360px]">
-          {days.data.days.length === 0 ? (
+          {days.data.days.length + days.data.fromCommits.length === 0 ? (
             <EmptyState title={`No work in ${monthTitle(shownMonth)}`}>
               {url.project && <p className="mb-5">The project filter can hide work from other projects.</p>}
               <Button asChild>
@@ -83,12 +86,14 @@ export function TimelinePage() {
           ) : (
             <DayList
               days={days.data.days}
+              fromCommits={days.data.fromCommits}
               month={shownMonth}
               url={url}
               selectedId={beside?.id}
               onOpenByKeyboard={() => panel.current?.focus()}
             />
           )}
+          <PreviousMonth previous={previousMonth(days.data, shownMonth)} url={url} />
         </div>
 
         {!isPhone && (beside || url.item) && (

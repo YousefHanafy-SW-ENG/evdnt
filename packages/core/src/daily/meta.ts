@@ -10,6 +10,8 @@ export const metaKeys = {
   lastRun: (machine: string, folder: string) => `last_run_at:${machine}:${folder}`,
   /** How far back evdnt goes on this laptop, see `History`. */
   history: (machine: string) => `history:${machine}`,
+  /** Set while a run writes older days and months, see `OlderWork`. */
+  olderWork: (machine: string) => `older_work:${machine}`,
   /** Hash of the work a finished project day was written from. */
   saved: (date: string, projectId: string) => `saved:${date}:${projectId}`,
   /** Why a project day has no up-to-date text yet. */

@@ -12,8 +12,9 @@ import {
 } from '@evdnt/core';
 
 /**
- * The invented work from docs/design: the same projects, days and totals as in the screens there.
- * Nothing here is real.
+ * An invented year of work. December has the same projects, days and totals as the screens in
+ * docs/design. As in a real log after its first run, the older months come from commits. Nothing
+ * here is real.
  */
 const PROJECTS = [
   { key: 'e', name: 'evdnt', repoKey: 'github.com/you/evdnt', client: null },
@@ -38,6 +39,9 @@ interface SampleItem {
   usedInInterview?: boolean;
   /** Commits made for it. */
   commits?: number;
+  /** Written from the commits between this day and `date`. */
+  firstDate?: string;
+  fromCommits?: boolean;
 }
 
 /** The entries that can be read in the screens. */
@@ -218,8 +222,14 @@ const TECH: Record<string, string> = {
   S: 'SQLite',
 };
 
-/** The rest of the 82 entries: day | project | type | tech | title | problem | what I did | result */
+/** The other entries from sessions: day | project | type | tech | title | problem | what I did | result */
 const SHORT = `
+09-21|b|F|T|Books by age|Parents asked which books fit their child.|Added an age to children's books and a filter for it.|Parents find a book on their own.
+09-21|f|B|NP|Two trips at the same time|A driver could be planned twice.|Checked for other trips before saving a new one.|Every driver has one trip at a time.
+09-23|f|F|T|Copy a trip|Planners typed the same trip every week.|Added a button that copies a trip to another day.|Weekly trips take one click.
+09-24|b|B|NP|Orders without an address|Some orders arrived without a street.|Checked the address before the payment starts.|Every order can be sent.
+09-28|b|P|TN|Faster author pages|Pages of busy authors took long to open.|Loaded their books in pages.|Author pages open right away.
+09-29|f|F|FS|Trips of tomorrow in the app|Drivers called to ask about the next day.|Showed the plan of the next day in the app.|Drivers see their plan the evening before.
 10-04|b|A|NP|Order model for the new shop|Orders and payments were mixed in one table.|Split orders, payments and refunds into their own tables.|A refund no longer changes the order.
 10-05|f|F|NP|Trip status history|Support could not see when a trip changed.|Saved every status change with its time.|Support answers questions about a trip in one look.
 10-06|b|F|T|Book page with sample chapter|Readers wanted to look inside before buying.|Added a reader for the first chapter to the book page.|Readers can start a book without leaving the shop.
@@ -293,6 +303,63 @@ const SHORT = `
 12-17|b|B|T|Coupons on sale books|A coupon also lowered sale prices.|Made the rule explicit and tested it.|Sale prices stay as set.
 `;
 
+/** The entries from commits: first day | last day | project | type | tech | title | what I did | commits */
+const FROM_COMMITS = `
+2025-12-27|2025-12-29|b|A|TN|Project setup for the book shop|Set up the shop, its server and the first tests in one repo.|4
+2025-12-30|2025-12-30|b|F|T|First shelf page|Added a page that lists books with cover, title and price.|2
+2026-01-04|2026-01-07|b|F|TP|Book catalog with authors|Added tables for books and authors, and pages for both.|6
+2026-01-08|2026-01-08|b|B|T|Prices without cents|Showed every price with two decimals.|1
+2026-01-11|2026-01-13|b|F|TN|Search by title and author|Added a search field and the query behind it.|4
+2026-01-15|2026-01-15|b|P|P|Index for the catalog|Added an index for the order of the shelves.|1
+2026-01-18|2026-01-21|b|F|T|Shopping cart|Added a cart that stays after a refresh.|5
+2026-01-26|2026-01-28|b|F|TN|Accounts for readers|Added sign-up, sign-in and a page for the account.|7
+2026-02-01|2026-02-04|b|I|TN|Card payments|Connected the payment provider and its test mode.|6
+2026-02-05|2026-02-05|b|B|N|Emails sent twice|Sent the order email only after the payment is saved.|2
+2026-02-09|2026-02-11|b|F|T|Admin page for books|Added forms to add, change and remove books.|5
+2026-02-16|2026-02-16|b|B|T|Covers with the wrong size|Kept the shape of each cover on every shelf.|1
+2026-02-22|2026-02-24|b|A|TN|Checks for every form|Moved the checks of all forms to one shared file.|3
+2026-03-01|2026-03-03|f|A|NP|Project setup for the fleet service|Set up the server, the database and the first routes.|5
+2026-03-02|2026-03-02|b|B|T|Menu hidden on small phones|Moved the menu into a button on small screens.|1
+2026-03-05|2026-03-09|f|F|NP|Vehicles and drivers|Added tables and routes for vehicles and drivers.|7
+2026-03-10|2026-03-11|b|F|T|Shelves by subject|Added subjects to books and a page for each of them.|3
+2026-03-15|2026-03-17|f|F|NP|First version of trips|Added trips with a start, an end and a driver.|6
+2026-03-18|2026-03-18|f|B|N|Dates saved in local time|Saved all dates in one time zone.|2
+2026-03-23|2026-03-25|b|F|TN|Order history|Added a page with all orders of a reader.|3
+2026-03-29|2026-03-30|f|F|N|Sign-in for the office|Added sign-in and sessions for the office.|4
+2026-04-01|2026-04-02|f|F|T|List of vehicles|Added a table of vehicles with filters.|3
+2026-04-06|2026-04-08|f|I|N|Map service|Connected a map service for addresses and distances.|5
+2026-04-09|2026-04-09|b|B|T|Cart badge out of date|Updated the number on the cart after every change.|1
+2026-04-14|2026-04-16|f|F|NP|Depots|Added depots and linked every vehicle to one.|4
+2026-04-20|2026-04-20|b|P|T|Less code on the first page|Loaded the admin pages only when they are opened.|2
+2026-04-26|2026-04-28|f|A|NP|Changes of the database in files|Moved every change of the database to numbered files.|3
+2026-05-03|2026-05-06|f|F|F|First driver app|Added an app with sign-in and the trips of today.|8
+2026-05-07|2026-05-07|f|B|F|App stuck after sign-in|Waited for the saved session before opening the first page.|2
+2026-05-10|2026-05-12|b|F|TN|Pages for authors|Added a page for each author with all their books.|3
+2026-05-13|2026-05-13|b|B|N|Broken links in emails|Used the full address of the shop in every email.|1
+2026-05-17|2026-05-20|f|F|F|Start and end a trip|Added buttons that start and end a trip in the app.|6
+2026-05-19|2026-05-19|b|F|T|Books that go together|Added a row of related books to the book page.|2
+2026-05-25|2026-05-26|f|I|FN|Messages to the phone|Connected a message service to the driver app.|4
+2026-05-31|2026-05-31|f|B|N|Trips without a vehicle|Refused a trip that names no vehicle.|1
+2026-06-02|2026-06-04|b|F|TN|Shipping costs by country|Added a table of costs and used it at checkout.|4
+2026-06-08|2026-06-08|f|P|NP|Fewer queries for the trip list|Loaded drivers and vehicles together with the trips.|2
+2026-06-14|2026-06-16|f|F|T|Planning board|Added a board where trips are planned by day.|6
+2026-06-22|2026-06-22|b|B|T|Wrong currency for guests|Read the currency from the shop instead of the browser.|1
+2026-07-05|2026-07-06|b|A|TN|New version of the server framework|Moved the routes to the new version and fixed the types.|3
+2026-07-13|2026-07-13|f|B|F|Crash without a photo|Showed initials for drivers without a photo.|1
+2026-07-21|2026-07-23|f|F|NP|Workshop visits|Added visits to the workshop to each vehicle.|4
+2026-08-02|2026-08-04|b|F|F|First version of the shop app|Added an app with shelves, search and the cart.|7
+2026-08-05|2026-08-05|b|B|F|Images missing in the app|Allowed the image server in the settings of the app.|1
+2026-08-10|2026-08-12|f|F|T|Print a day plan|Added a page for the printer with all trips of a day.|3
+2026-08-16|2026-08-18|b|F|FN|Sign-in for the app|Used the accounts of the shop in the app.|5
+2026-08-19|2026-08-19|f|B|P|Slow start after midnight|Moved the cleanup of old positions to small steps.|2
+2026-08-25|2026-08-27|f|F|NP|Customers and contacts|Added customers with several contacts each.|5
+2026-08-30|2026-08-31|b|P|TN|Shelves from a cache|Kept the shelves in a cache until a book changes.|3
+2026-09-01|2026-09-03|b|F|T|New look for the shop|Changed the colors, the type and the space on every page.|6
+2026-09-06|2026-09-08|f|F|T|Filters on the planning board|Added filters by depot, driver and vehicle.|4
+2026-09-09|2026-09-09|b|B|T|Search field lost its text|Kept the words of a search in the address.|1
+2026-09-14|2026-09-16|f|A|N|Logs that can be searched|Gave every request a number and wrote it to the logs.|3
+`;
+
 const SUMMARIES: Record<string, Record<string, string>> = {
   '2026-12-22': { e: 'evdnt reads real sessions, and the bookshop release is unblocked.', b: '' },
   '2026-12-21': { e: 'Database settled, driver search fast again.', f: '' },
@@ -334,14 +401,38 @@ function parseShort(): SampleItem[] {
     });
 }
 
+function parseFromCommits(): SampleItem[] {
+  return FROM_COMMITS.trim()
+    .split('\n')
+    .map((line) => {
+      const [firstDate, date, project, type, tech, title, whatIDid, commitCount] = line.split('|') as [
+        string, string, string, string, string, string, string, string,
+      ];
+      return {
+        firstDate,
+        date,
+        project,
+        type: TYPES[type]!,
+        tech: [...tech].map((letter) => TECH[letter]!),
+        title,
+        // Commits do not say these.
+        problem: '',
+        result: '',
+        whatIDid,
+        commits: Number(commitCount),
+        fromCommits: true,
+      };
+    });
+}
+
 /** Fills an empty database. */
 export async function addSampleData(db: Database): Promise<void> {
-  const items = [...parseShort(), ...DETAILED.toReversed()].sort((a, b) => a.date.localeCompare(b.date));
+  const items = [...parseFromCommits(), ...parseShort(), ...DETAILED.toReversed()].sort((a, b) => a.date.localeCompare(b.date));
   await db.transaction(async (tx) => {
     const projectIds = new Map<string, string>();
     for (const [i, { key, ...project }] of PROJECTS.entries()) {
       // One after the other, because colors follow this order.
-      const createdAt = new Date(2026, 9, 4, 9, i);
+      const createdAt = new Date(2025, 11, 27, 9, i);
       const [row] = await tx.insert(projects).values({ ...project, createdAt }).returning();
       projectIds.set(key, row!.id);
     }
@@ -352,7 +443,7 @@ export async function addSampleData(db: Database): Promise<void> {
       const projectId = projectIds.get(project)!;
       const key = `${date} ${project}`;
       if (!dayIds.has(key)) {
-        const summaryMd = SUMMARIES[date]?.[project] ?? item.result;
+        const summaryMd = item.fromCommits ? '' : (SUMMARIES[date]?.[project] ?? item.result);
         const [day] = await tx.insert(days).values({ date, projectId, summaryMd }).returning();
         dayIds.set(key, day!.id);
       }
@@ -361,7 +452,7 @@ export async function addSampleData(db: Database): Promise<void> {
         ...item,
         projectId,
         dayId: dayIds.get(key)!,
-        firstDate: date,
+        firstDate: item.firstDate ?? date,
         lastDate: date,
       });
       const morning = dayWindow(date).start.getTime() + 9 * 3600_000;

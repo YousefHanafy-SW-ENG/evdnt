@@ -7,7 +7,7 @@ import { workItems } from '../db/schema';
 import type { Commit } from '../git/index';
 import { commitKey } from './inputs';
 import { savedMachineName } from './machine';
-import { getMeta, metaKeys, setMeta, type Reader } from './meta';
+import { deleteMeta, getMeta, listMeta, metaKeys, setMeta, type Reader } from './meta';
 import type { Project } from './projects';
 
 /** How far back the log can start. */
@@ -29,6 +29,39 @@ export async function getHistory(db: Reader, machine: string): Promise<History |
 
 export const setHistory = (db: Reader, machine: string, history: History) =>
   setMeta(db, metaKeys.history(machine), JSON.stringify(history));
+
+/** Which process is writing older days and months, and when it last started one. */
+interface OlderWork {
+  pid: number;
+  at: number;
+}
+
+/** Longer than any day or month takes, with its AI calls and their retries. */
+const OLDER_WORK_EXPIRES_MS = 60 * 60_000;
+
+export const markOlderWork = (db: Reader, machine: string) =>
+  setMeta(db, metaKeys.olderWork(machine), JSON.stringify({ pid: process.pid, at: Date.now() } satisfies OlderWork));
+
+export const clearOlderWork = (db: Reader, machine: string) => deleteMeta(db, metaKeys.olderWork(machine));
+
+/**
+ * Whether evdnt is writing older days and months right now. A run that was stopped with Ctrl+C
+ * leaves its mark behind, so the process has to be there too.
+ */
+export async function isAddingOlderWork(db: Reader): Promise<boolean> {
+  const marks = [...(await listMeta(db, metaKeys.olderWork(''))).values()].map((value) => JSON.parse(value) as OlderWork);
+  return marks.some(({ pid, at }) => Date.now() - at < OLDER_WORK_EXPIRES_MS && isRunning(pid));
+}
+
+function isRunning(pid: number): boolean {
+  try {
+    // Signal 0 only asks whether the process exists.
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Whether the user has answered how far back the log should go. Changes nothing. */
 export async function isHistoryChosen(): Promise<boolean> {

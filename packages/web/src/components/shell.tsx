@@ -14,7 +14,7 @@ import { useState } from 'react';
 import { SearchDialog, useSearchShortcut } from '@/search/search-dialog';
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import { lastRunText } from '@/lib/dates';
-import { useStatus } from '@/lib/queries';
+import { useRefreshWhileAdding, useStatus } from '@/lib/queries';
 import { cn } from '@/lib/utils';
 import { ThemeMenu } from './theme-menu';
 import { Button } from './ui/button';
@@ -43,6 +43,7 @@ const SHORTCUT = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘K' : 'Ctrl K'
 export function Shell() {
   const [isSearching, setIsSearching] = useState(false);
   useSearchShortcut(() => setIsSearching(true));
+  useRefreshWhileAdding();
   return (
     <div className="flex min-h-dvh phone:flex-col">
       <a

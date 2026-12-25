@@ -39,8 +39,7 @@ const project = (ref: typeof shop): Project => ({
   repoKey: `github.com/me/${ref.name}`,
   hidden: false,
   totals: { items: 2, activeDays: 1 },
-  thisMonth: { items: 2, weeks: [2, 0] },
-  months: [],
+  months: [{ month: '2026-12', items: 2, activeDays: 1 }],
   latest: { id: 'a', title: 'Title a', date: '2026-12-02' },
 });
 
@@ -61,7 +60,7 @@ async function answer(path: string, init?: RequestInit): Promise<Response> {
     projects = projects.map(change);
     return Response.json([...items, ...projects].find((row) => pathname.endsWith(`/${row.id}`)));
   }
-  if (pathname === '/api/status') return Response.json({ lastRunAt: null, unfinishedDays: 0 });
+  if (pathname === '/api/status') return Response.json({ lastRunAt: null, unfinishedDays: 0, isAddingOlder: false, revision: '1' });
   if (pathname === '/api/stats') return Response.json(stats);
   if (pathname === '/api/items') return Response.json({ items: items.filter((i) => i.star || !searchParams.has('star')) });
   if (pathname === '/api/projects') {
@@ -77,6 +76,7 @@ async function answer(path: string, init?: RequestInit): Promise<Response> {
       reports: [],
     });
   }
+  if (pathname === '/api/days') return Response.json({ month: null, totals: { items: 0, activeDays: 0 }, strip: [], days: [], fromCommits: [], months: [], projects: [shop, api] });
   throw new Error(`No answer for ${path}`);
 }
 
@@ -107,6 +107,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(answer));
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('scrollTo', () => {});
   Element.prototype.scrollIntoView = () => {};
 });
 afterEach(() => {
@@ -148,6 +149,35 @@ test('turning a project off explains first, and the card stays to turn it on aga
   await user.click(await screen.findByRole('switch', { checked: false }));
   await waitFor(() => expect(screen.getAllByRole('switch', { checked: true })).toHaveLength(2));
   expect(patches).toEqual([{ hidden: true }, { hidden: false }]);
+});
+
+test('a card shows all work, and its bars open the month on the Timeline', async () => {
+  projects = [
+    {
+      ...project(shop),
+      totals: { items: 9, activeDays: 4 },
+      months: [
+        { month: '2026-12', items: 2, activeDays: 1 },
+        { month: '2026-03', items: 3, activeDays: 1 },
+        { month: '2025-12', items: 4, activeDays: 1 },
+        // Its days still wait for their text.
+        { month: '2025-11', items: 0, activeDays: 1 },
+      ],
+    },
+    { ...project(api), hidden: true },
+  ];
+  const { router, user } = open('/projects');
+  const card = within(await screen.findByRole('article', { name: 'shop' }));
+  card.getByText('9 pieces of work');
+  card.getByText('December 2025 to December 2026');
+  const bars = within(card.getByRole('list', { name: 'Pieces of work per month' }));
+  // Twelve months, so December 2025 only counts in the total.
+  expect(bars.getAllByRole('link').map((bar) => bar.getAttribute('aria-label'))).toEqual(['March: 3 entries', 'December: 2 entries']);
+  // A project that is off has nothing to open.
+  const off = within(screen.getByRole('article', { name: 'api' }));
+  expect(off.queryByRole('link')).toBeNull();
+  await user.click(bars.getByRole('link', { name: 'March: 3 entries' }));
+  expect(router.state.location.pathname + router.state.location.search).toBe('/?month=2026-03&project=p1');
 });
 
 test('a project gets another name and a client', async () => {

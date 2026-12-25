@@ -5,7 +5,14 @@ import { cn } from '@/lib/utils';
 
 export const DropdownMenu = Primitive.Root;
 export const DropdownMenuTrigger = Primitive.Trigger;
+export const DropdownMenuGroup = Primitive.Group;
 export const DropdownMenuRadioGroup = Primitive.RadioGroup;
+
+export function DropdownMenuLabel({ className, ...props }: ComponentProps<typeof Primitive.Label>) {
+  return (
+    <Primitive.Label className={cn('px-3 pt-2 pb-1 text-sm font-semibold text-muted-foreground', className)} {...props} />
+  );
+}
 
 export function DropdownMenuContent({ className, ...props }: ComponentProps<typeof Primitive.Content>) {
   return (
@@ -30,7 +37,8 @@ export function DropdownMenuRadioItem({ className, children, ...props }: Compone
       {...props}
     >
       {children}
-      <Primitive.ItemIndicator className="ml-auto">
+      {/* Always takes its place, so that the text of all items lines up. */}
+      <Primitive.ItemIndicator forceMount className="ml-auto data-[state=unchecked]:invisible">
         <Check aria-hidden />
       </Primitive.ItemIndicator>
     </Primitive.RadioItem>
