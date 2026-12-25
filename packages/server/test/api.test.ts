@@ -95,7 +95,8 @@ test('entries can be filtered, newest first', async () => {
   expect(titles((await get('/items?star=false')).items).sort()).toEqual(['Login', 'Queue']);
   expect(titles((await get('/items?skill=debugging')).items)).toEqual(['Cart']);
   expect(titles((await get(`/items?project=${api.id}`)).items)).toEqual(['Queue']);
-  expect((await get(`/items/${shop.ids.Cart}`)).commits).toBe(2);
+  // evdnt does not know which commit belongs to which entry, so it does not claim a number.
+  expect(await get(`/items/${shop.ids.Cart}`)).not.toHaveProperty('commits');
 });
 
 test('hidden entries and projects are in no list, and can be unhidden', async () => {

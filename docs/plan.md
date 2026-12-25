@@ -241,6 +241,7 @@ The chosen design is **Modern** on the [evdnt dashboard canvas](https://claude.a
 
 - `GET /days`, `GET /days/:date`
 - `GET /items` (filters: project, tech, skill, star), `GET /items/:id`, `PATCH /items/:id`
+- Entries have no commit count, although the design shows one: evdnt does not know which commit belongs to which entry. Commits are counted per project and day.
 - `GET /projects`, `PATCH /projects/:id`
 - `GET /reports`, `POST /reports/:period/generate`, `PATCH /reports/:id`
 - `GET /stats`

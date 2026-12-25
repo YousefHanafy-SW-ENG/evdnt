@@ -293,9 +293,9 @@ const SHORT = `
 `;
 
 const SUMMARIES: Record<string, Record<string, string>> = {
-  '2026-12-22': { e: 'evdnt reads real sessions.', b: 'The release is unblocked.' },
-  '2026-12-21': { e: 'Database settled.', f: 'Driver search is fast again.' },
-  '2026-12-20': { f: 'Live tracking works end to end.' },
+  '2026-12-22': { e: 'evdnt reads real sessions, and the bookshop release is unblocked.', b: '' },
+  '2026-12-21': { e: 'Database settled, driver search fast again.', f: '' },
+  '2026-12-20': { f: 'Live tracking works end to end.', b: '', e: '' },
 };
 
 const REPORT = `# A month of making things reliable: safer payments, live tracking, and a working evdnt.

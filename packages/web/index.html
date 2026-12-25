@@ -2,9 +2,13 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="robots" content="noindex" />
     <title>evdnt</title>
+    <link rel="icon" href="/logo-light.svg" media="(prefers-color-scheme: light)" />
+    <link rel="icon" href="/logo-dark.svg" media="(prefers-color-scheme: dark)" />
+    <!-- Runs before the first paint, so the page never flashes in the wrong theme. -->
+    <script src="/theme.js"></script>
   </head>
   <body>
     <div id="root"></div>

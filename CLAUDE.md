@@ -19,7 +19,7 @@ TypeScript (strict), Node 22+, pnpm workspaces. Published to npm as the single p
 - `packages/core` (`@evdnt/core`): Drizzle schema, db client (@libsql/client), capture, redact, git, AI, merge, reports, `prompts/`. Zod for validation.
 - `packages/cli` (`evdnt`): commander, @clack/prompts. Bundles the other packages.
 - `packages/server` (`@evdnt/server`): Fastify API, serves the built web app, optional password login. The API types for the web app are in `src/types.ts` (`@evdnt/server/types`).
-- `packages/web` (`@evdnt/web`): React, Vite, Tailwind, TanStack Query, React Router.
+- `packages/web` (`@evdnt/web`): React, Vite, Tailwind, TanStack Query, React Router. shadcn/ui components are in `src/components/ui`; colors are the CSS variables in `src/index.css`.
 
 tsup builds core, cli and server; Vite builds web. Add each dependency in the step that first uses it.
 
@@ -46,6 +46,7 @@ pnpm test packages/cli     # one package
 pnpm test:watch
 pnpm evdnt --help          # runs the built CLI, so run pnpm build first
 pnpm demo                  # dashboard with invented data in a temporary database; run pnpm build first
+pnpm --filter @evdnt/web dev  # web app with live reload; needs `pnpm demo` running on port 4000
 pnpm --filter @evdnt/core db:generate --name <change>  # after editing src/db/schema.ts; never edit a released migration
 ```
 

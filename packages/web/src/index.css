@@ -1,0 +1,132 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/geist/wght.css';
+
+@custom-variant dark (&:where(.dark, .dark *));
+/* The design has one breakpoint: sidebar above it, top bar and tabs below it. */
+@custom-variant phone (@media (width <= 820px));
+@custom-variant desktop (@media (width > 820px));
+
+/* Every color of the design, from docs/design/source. Components only use the names below. */
+:root {
+  --bg: #0e1012;
+  --panel: #16191d;
+  --line: #2b3037;
+  --sel: #23282e;
+  --tx: #eceef0;
+  --mu: #a3abb4;
+  --ac: #8ccbff;
+  --on: #0b1620;
+  --st: #ffc93c;
+  --sf: #ffc93c;
+  --danger: #ff9d94;
+  /* The design has three project colors. The last three are for people with more projects. */
+  --p1: #8ccbff;
+  --p2: #4fbf9f;
+  --p3: #f09ab0;
+  --p4: #b9a3f5;
+  --p5: #f0a175;
+  --p6: #b5cc6a;
+  --sh: 0 1px 0 rgb(255 255 255 / 0.03) inset;
+  --pop: 0 24px 60px rgb(0 0 0 / 0.6);
+  color-scheme: dark;
+}
+:root.light {
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --line: #dce1e7;
+  --sel: #e8edf3;
+  --tx: #15181c;
+  --mu: #58616b;
+  --ac: #1a68ae;
+  --on: #ffffff;
+  --st: #8a5c00;
+  --sf: #f2b200;
+  --danger: #b3261e;
+  --p1: #1f78c1;
+  --p2: #0f8068;
+  --p3: #b8436a;
+  --p4: #7650c4;
+  --p5: #b4551d;
+  --p6: #5f7a14;
+  --sh: 0 1px 2px rgb(20 30 45 / 0.05);
+  --pop: 0 24px 60px rgb(20 30 45 / 0.22);
+  color-scheme: light;
+}
+
+/* The names that shadcn/ui components use, so new ones fit in without changes. */
+@theme inline {
+  --font-sans: 'Geist Variable', system-ui, sans-serif;
+  --color-background: var(--bg);
+  --color-foreground: var(--tx);
+  --color-card: var(--panel);
+  --color-card-foreground: var(--tx);
+  --color-popover: var(--panel);
+  --color-popover-foreground: var(--tx);
+  --color-primary: var(--ac);
+  --color-primary-foreground: var(--on);
+  --color-secondary: var(--sel);
+  --color-secondary-foreground: var(--tx);
+  --color-muted: var(--sel);
+  --color-muted-foreground: var(--mu);
+  --color-accent: var(--sel);
+  --color-accent-foreground: var(--tx);
+  --color-destructive: var(--danger);
+  --color-border: var(--line);
+  --color-input: var(--line);
+  --color-ring: var(--ac);
+  --color-star: var(--st);
+  --color-star-fill: var(--sf);
+  /* The design has one line height for all text. */
+  --text-xs--line-height: 1.55;
+  --text-sm--line-height: 1.55;
+  --text-base--line-height: 1.55;
+  --text-lg--line-height: 1.55;
+  --text-xl--line-height: 1.55;
+  --shadow-panel: var(--sh);
+  --shadow-pop: var(--pop);
+}
+
+@layer base {
+  * {
+    border-color: var(--line);
+  }
+  body {
+    background: var(--bg);
+    color: var(--tx);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.55;
+  }
+  button,
+  [role='menuitemradio'] {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: default;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ac);
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@utility animate-in-up {
+  animation: in-up 0.22s ease-out;
+}
+@keyframes in-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}

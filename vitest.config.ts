@@ -5,6 +5,7 @@ export default defineConfig({
   // Test the source, not the last build.
   resolve: {
     alias: {
+      '@/': fileURLToPath(new URL('./packages/web/src/', import.meta.url)),
       '@evdnt/core': fileURLToPath(new URL('./packages/core/src/index.ts', import.meta.url)),
       '@evdnt/server': fileURLToPath(new URL('./packages/server/src/index.ts', import.meta.url)),
     },

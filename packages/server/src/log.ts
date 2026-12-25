@@ -349,7 +349,7 @@ async function loadDays(db: Database, first: string, last: string, projectId?: s
     ),
   );
   const unfinished = await loadUnfinished(db);
-  const commitsOf = await loadCommits(db, first, last);
+  const commitCounts = await loadCommits(db, first, last);
 
   const found = new Map<string, Day>();
   const day = (date: string) => {
@@ -361,7 +361,7 @@ async function loadDays(db: Database, first: string, last: string, projectId?: s
     day(date).projects.push({
       project: all.get(id)!,
       summary,
-      commits: commitsOf(id, date, date),
+      commits: commitCounts.get(`${date}:${id}`) ?? 0,
       unfinished: unfinished.get(`${date}:${id}`)?.reason ?? null,
     });
   }
@@ -379,39 +379,32 @@ async function loadItems(db: Database, where: SQL | undefined): Promise<WorkItem
     .innerJoin(projects, eq(projects.id, workItems.projectId))
     .where(where)
     .orderBy(...newestFirst);
-  if (rows.length === 0) return [];
-  const first = rows.reduce((min, { item }) => (item.firstDate < min ? item.firstDate : min), '9999');
-  const commitsOf = await loadCommits(db, first, rows[0]!.item.lastDate);
-  return rows.map(({ item }) => toItem(item, all, commitsOf));
+  return rows.map(({ item }) => toItem(item, all));
 }
 
-type CommitCount = (projectId: string, first: string, last: string) => number;
-
-function toItem(row: ItemRow, all: Map<string, ProjectRef>, commitsOf: CommitCount): WorkItem {
+function toItem(row: ItemRow, all: Map<string, ProjectRef>): WorkItem {
   const { projectId, dayId: _, updatedAt, ...item } = row;
   return {
     ...item,
     project: all.get(projectId)!,
-    commits: commitsOf(projectId, row.firstDate, row.lastDate),
     updatedAt: updatedAt.toISOString(),
   };
 }
 
-async function loadCommits(db: Database, first: string, last: string): Promise<CommitCount> {
+/** The number of commits, by `date:projectId`. */
+async function loadCommits(db: Database, first: string, last: string): Promise<Map<string, number>> {
   const rows = await db
     .select({ projectId: commits.projectId, at: commits.committedAt })
     .from(commits)
     .where(
       and(gte(commits.committedAt, dayWindow(first).start), lt(commits.committedAt, dayWindow(last).end)),
     );
-  const byProject = new Map<string, Map<string, number>>();
+  const counts = new Map<string, number>();
   for (const { projectId, at } of rows) {
-    const dates = byProject.get(projectId) ?? new Map<string, number>();
-    const date = localDate(at);
-    byProject.set(projectId, dates.set(date, (dates.get(date) ?? 0) + 1));
+    const key = `${localDate(at)}:${projectId}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
   }
-  return (projectId, from, to) =>
-    sum([...(byProject.get(projectId) ?? [])].filter(([d]) => d >= from && d <= to).map(([, n]) => n));
+  return counts;
 }
 
 /** By `date:projectId`. */

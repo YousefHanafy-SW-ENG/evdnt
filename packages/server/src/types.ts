@@ -43,11 +43,6 @@ export interface WorkItem {
   editedFields: string[];
   firstDate: string;
   lastDate: string;
-  /**
-   * Commits in the project from the first to the last day. evdnt does not know which commit belongs
-   * to which entry, so entries of one project and day share them: never add these up.
-   */
-  commits: number;
   updatedAt: string;
 }
 
