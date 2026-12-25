@@ -1,20 +1,29 @@
 import { ClaudeCodeProvider, runDaily, type AiProvider, type DailyEvent } from '@evdnt/core';
+import { openDashboard } from './dashboard';
 import { confirmFirstRun, terminal, type Terminal } from './first-run';
 import { createProgress } from './progress';
 import { fail, plural } from './text';
 
-/** Plain `evdnt` and `evdnt --days N`. */
+/** Plain `evdnt` and `evdnt --days N`: saves the work, then shows the dashboard. */
 export async function runEvdnt(
-  { days, yes = false }: { days?: number; yes?: boolean },
+  { days, yes = false, open = true }: { days?: number; yes?: boolean; open?: boolean },
   provider: AiProvider = new ClaudeCodeProvider(),
   user: Terminal = terminal,
+  showDashboard: () => Promise<void> = openDashboard,
 ): Promise<void> {
   try {
     if (!(await confirmFirstRun({ days, yes }, provider, user))) return;
+    // A failure of the AI is no reason to stop here: older work and the stats are still there.
+    const isSaved = await saveWork(days, provider);
+    // Without a terminal, such as in a script, nobody could press Ctrl+C.
+    if (isSaved && open && user.isInteractive()) await showDashboard();
   } catch (error) {
     fail(error);
-    return;
   }
+}
+
+/** Returns false after an error that stopped the whole run. */
+async function saveWork(days: number | undefined, provider: AiProvider): Promise<boolean> {
   const start = Date.now();
   const progress = createProgress();
   const onInterrupt = () => {
@@ -37,19 +46,21 @@ export async function runEvdnt(
     const calls = `${plural(provider.calls, 'AI call')}, ${duration(Date.now() - start)}`;
     if (finished + unfinished === 0) {
       console.log(`Nothing new since the last run. ${calls}.`);
-      return;
+      return true;
     }
     if (aiProblem === 'not_installed') {
       const { fix } = await provider.check();
       console.log(`\nNo AI found, so only the stats were saved. ${fix ?? ''}`.trimEnd());
       console.log('The next run then writes the missing summaries.');
-      return;
+      return true;
     }
     const left = unfinished > 0 ? `, ${unfinished} unfinished` : '';
     console.log(`\nSaved ${plural(finished, 'project day')}${left}. ${calls}.`);
+    return true;
   } catch (error) {
     progress.stop();
     fail(error);
+    return false;
   } finally {
     process.off('SIGINT', onInterrupt);
     process.off('SIGTERM', onInterrupt);

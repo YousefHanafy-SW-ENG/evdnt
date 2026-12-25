@@ -8,10 +8,22 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./types": {
+      "types": "./dist/types.d.ts"
     }
   },
   "scripts": {
     "build": "tsup",
     "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@evdnt/core": "workspace:*",
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/static": "^11.0.0",
+    "@libsql/client": "^0.18.0",
+    "drizzle-orm": "^0.45.4",
+    "fastify": "^5.12.10",
+    "zod": "^4.6.7"
   }
 }

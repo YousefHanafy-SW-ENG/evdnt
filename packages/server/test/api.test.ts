@@ -1,0 +1,210 @@
+import { eq } from 'drizzle-orm';
+import type { FastifyInstance } from 'fastify';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import { meta, projects, reports, workItems } from '@evdnt/core';
+import { createServer } from '../src/server';
+import { addCommit, addProject, createDatabase } from './setup';
+
+let database: Awaited<ReturnType<typeof createDatabase>>;
+let app: FastifyInstance;
+let errors: string[];
+let shop: Awaited<ReturnType<typeof addProject>>;
+let api: Awaited<ReturnType<typeof addProject>>;
+let secret: Awaited<ReturnType<typeof addProject>>;
+
+const call = async (method: 'GET' | 'PATCH' | 'POST', url: string, payload?: object) => {
+  const headers = { host: 'localhost:4000' };
+  const reply = await app.inject({ method, url: `/api${url}`, headers, payload });
+  return { status: reply.statusCode, body: reply.json() };
+};
+const get = async (url: string) => (await call('GET', url)).body;
+const titles = (list: { title: string }[]) => list.map((i) => i.title);
+
+beforeEach(async () => {
+  database = await createDatabase();
+  const { db } = database;
+  shop = await addProject(db, 'shop', [
+    { title: 'Cart', lastDate: '2026-12-02', firstDate: '2026-11-30', star: true, tech: ['Node.js'], skills: ['Debugging'] },
+    { title: 'Login', lastDate: '2026-12-02', type: 'Bug fix', tech: ['node.js', 'React'], resumeBullet: 'Saved 100% of carts' },
+    { title: 'Hidden entry', lastDate: '2026-12-09', hidden: true, star: true, tech: ['Cobol'] },
+  ]);
+  secret = await addProject(db, 'secret', [{ title: 'Secret work', lastDate: '2026-12-20', tech: ['Cobol'] }], { hidden: true });
+  api = await addProject(db, 'api', [{ title: 'Queue', lastDate: '2026-12-08', tech: ['Node.js'] }], { client: 'Acme' });
+  await addCommit(db, shop.id, '2026-12-02T10:00:00');
+  await addCommit(db, shop.id, '2026-11-30T10:00:00');
+  await addCommit(db, secret.id, '2026-12-20T10:00:00');
+  errors = [];
+  app = await createServer({ db, onError: (message) => errors.push(message) });
+});
+afterEach(async () => {
+  await app.close();
+  database.remove();
+});
+
+test('the Timeline gets one month with its strip, days, filter and totals', async () => {
+  await database.db.insert(meta).values([
+    { key: `unfinished:2026-12-08:${api.id}`, value: 'Usage limit' },
+    { key: `unfinished:2026-12-20:${secret.id}`, value: 'x' },
+    { key: 'last_run_at:a:/x', value: '2026-12-08T10:00:00.000Z' },
+    { key: 'last_run_at:b:/x', value: '2026-12-09T10:00:00.000Z' },
+  ]);
+  const body = await get('/days');
+  // 9 December stays: work was done, although its only entry is hidden.
+  expect(body).toMatchObject({ month: '2026-12', totals: { items: 3, activeDays: 3 } });
+  expect(body.strip).toEqual([
+    { date: '2026-12-02', items: 2, stars: 1 },
+    { date: '2026-12-08', items: 1, stars: 0 },
+    { date: '2026-12-09', items: 0, stars: 0 },
+  ]);
+  expect(body.days.map((d: { date: string }) => d.date)).toEqual(['2026-12-09', '2026-12-08', '2026-12-02']);
+  expect(body.days[1].projects).toEqual([
+    { project: { id: api.id, name: 'api', color: 2 }, summary: 'api 2026-12-08', commits: 0, unfinished: 'Usage limit' },
+  ]);
+  expect(titles(body.days[2].items).sort()).toEqual(['Cart', 'Login']);
+  expect(body.months).toEqual([
+    { month: '2026-12', items: 3, activeDays: 3 },
+    { month: '2026-11', items: 0, activeDays: 1 },
+  ]);
+  expect(body.projects.map((p: { name: string }) => p.name)).toEqual(['shop', 'api']);
+
+  expect((await get(`/days?project=${api.id}`)).totals).toEqual({ items: 1, activeDays: 1 });
+  expect((await get('/days?month=2026-11')).days).toHaveLength(1);
+  expect((await get('/days/2026-12-02')).projects[0].commits).toBe(1);
+  expect((await call('GET', '/days/2026-12-20')).status).toBe(404);
+  expect(await get('/status')).toEqual({ lastRunAt: '2026-12-09T10:00:00.000Z', unfinishedDays: 1 });
+});
+
+test('an empty log gives empty replies', async () => {
+  const { db } = database;
+  await db.delete(workItems);
+  await db.run('delete from commits');
+  await db.run('delete from days');
+  await db.delete(projects);
+  expect(await get('/days')).toMatchObject({ month: null, days: [], months: [] });
+  expect(await get('/items')).toEqual({ items: [] });
+  expect(await get('/projects')).toEqual({ month: null, projects: [] });
+  expect(await get('/reports')).toEqual({ reports: [] });
+  expect(await get('/stats')).toMatchObject({ totals: { items: 0, firstDate: null }, busiestWeekday: null });
+  expect(await get('/status')).toEqual({ lastRunAt: null, unfinishedDays: 0 });
+});
+
+test('entries can be filtered, newest first', async () => {
+  expect(titles((await get('/items')).items)[0]).toBe('Queue');
+  expect((await get('/items')).items).toHaveLength(3);
+  expect(titles((await get('/items?tech=NODE.JS&star=true')).items)).toEqual(['Cart']);
+  expect(titles((await get('/items?star=false')).items).sort()).toEqual(['Login', 'Queue']);
+  expect(titles((await get('/items?skill=debugging')).items)).toEqual(['Cart']);
+  expect(titles((await get(`/items?project=${api.id}`)).items)).toEqual(['Queue']);
+  expect((await get(`/items/${shop.ids.Cart}`)).commits).toBe(2);
+});
+
+test('hidden entries and projects are in no list, and can be unhidden', async () => {
+  const everything = [
+    '/days', '/days?month=2026-12', '/items', '/items?tech=cobol', '/projects', '/stats',
+    '/search?q=hidden', '/search?q=secret', '/search?q=cobol',
+  ];
+  for (const url of everything) {
+    expect(JSON.stringify(await get(url)), url).not.toMatch(/Hidden entry|secret|cobol/i);
+  }
+  expect(titles((await get('/items?hidden=true')).items)).toEqual(['Hidden entry']);
+  const { projects: hidden } = await get('/projects?hidden=true');
+  expect(hidden).toMatchObject([{ name: 'secret', totals: { items: 1 }, latest: { title: 'Secret work' } }]);
+
+  await call('PATCH', `/items/${shop.ids['Hidden entry']}`, { hidden: false });
+  const { status, body } = await call('PATCH', `/projects/${secret.id}`, { hidden: false });
+  expect([status, body.hidden]).toEqual([200, false]);
+  expect(titles((await get('/items')).items)).toEqual(expect.arrayContaining(['Hidden entry', 'Secret work']));
+});
+
+test('an edit is saved and listed in edited_fields; toggles and equal values are not', async () => {
+  const url = `/items/${shop.ids.Login}`;
+  const { status, body } = await call('PATCH', url, { title: ' New ', type: 'Bug fix', tech: ['Vue', 'Vue'], star: true });
+  expect(status).toBe(200);
+  expect(body).toMatchObject({ title: 'New', tech: ['Vue'], star: true, editedFields: ['title', 'tech'] });
+  // At the same time: neither edit may lose the other.
+  await Promise.all([call('PATCH', url, { problem: 'P' }), call('PATCH', url, { result: 'R' }), call('PATCH', url, { title: 'T' })]);
+  const [row] = await database.db.select().from(workItems).where(eq(workItems.id, shop.ids.Login!));
+  expect(row).toMatchObject({ title: 'T', problem: 'P', result: 'R', editedFields: ['title', 'tech', 'problem', 'result'] });
+});
+
+test('secrets typed by hand are redacted', async () => {
+  const { body } = await call('PATCH', `/items/${shop.ids.Login}`, { result: 'Mail jane.doe@acme.com now' });
+  expect(body.result).not.toContain('jane.doe');
+});
+
+test('only editable fields with valid values are accepted', async () => {
+  const url = `/items/${shop.ids.Login}`;
+  const bad = [
+    {}, { id: 'x' }, { editedFields: [] }, { firstDate: '2026-01-01' }, { projectId: api.id }, { title: ' ' },
+    { title: 1 }, { type: 'Party' }, { tech: 'Vue' }, { star: 'yes' }, { title: 'ok', commits: 4 },
+  ];
+  for (const patch of bad) {
+    const { status, body } = await call('PATCH', url, patch);
+    expect([status, body.error.code], JSON.stringify(patch)).toEqual([400, 'bad_request']);
+  }
+  expect((await call('PATCH', `/projects/${api.id}`, { repoKey: 'x' })).status).toBe(400);
+  expect((await call('PATCH', '/items/019b0000-0000-7000-8000-000000000000', { star: true })).status).toBe(404);
+  for (const query of ['/days?month=2026-13', '/days/2026-02-30', '/items/abc', '/items?star=1', '/items?foo=1', '/items?tech=a&tech=b', '/search', '/search?q=%20', '/stats?x=1']) {
+    expect((await call('GET', query)).status, query).toBe(400);
+  }
+});
+
+test('projects have month counts and can be renamed', async () => {
+  const { month, projects: list } = await get('/projects');
+  expect(month).toBe('2026-12');
+  // December 2026 starts on a Tuesday, so the 8th is in the second week.
+  expect(list).toMatchObject([
+    { name: 'api', client: 'Acme', thisMonth: { items: 1, weeks: [0, 1] }, latest: { title: 'Queue' } },
+    { name: 'shop', thisMonth: { items: 2, weeks: [2, 0] }, months: [{ month: '2026-12', items: 2 }, { month: '2026-11', items: 0 }] },
+  ]);
+  const { body } = await call('PATCH', `/projects/${api.id}`, { name: 'API', client: '' });
+  expect(body).toMatchObject({ name: 'API', client: null, color: 2 });
+});
+
+test('stats count every entry once per name', async () => {
+  const body = await get('/stats');
+  expect(body.totals).toEqual({ items: 3, activeDays: 4, stars: 1, firstDate: '2026-11-30' });
+  expect(body.byType).toEqual([{ name: 'Feature', items: 2 }, { name: 'Bug fix', items: 1 }]);
+  expect(body.byTech).toEqual([{ name: 'Node.js', items: 3 }, { name: 'React', items: 1 }]);
+  expect(body.byProject.map((p: { items: number }) => p.items)).toEqual([2, 1]);
+  expect(body.busiestWeekday).toBe(3);
+});
+
+test('search finds entries, projects, reports and screens', async () => {
+  await database.db.insert(reports).values({ period: 'month', periodStart: '2026-12-01', bodyMd: 'Good' });
+  expect(await get('/search?q=acme')).toMatchObject({ projects: [{ name: 'api' }], items: [] });
+  expect(titles((await get('/search?q=shop%20LOGIN')).items)).toEqual(['Login']);
+  // `%` and `_` are plain text here.
+  expect(titles((await get('/search?q=100%25')).items)).toEqual(['Login']);
+  expect(titles((await get('/search?q=_')).items)).toEqual([]);
+  expect(titles((await get('/search?q=december')).reports)).toEqual(['December 2026 report']);
+  expect(titles((await get('/search?q=bullets')).screens)).toEqual(['Resume bullets']);
+});
+
+test('reports can be listed and edited, but not generated yet', async () => {
+  const [row] = await database.db
+    .insert(reports)
+    .values({ period: 'month', periodStart: '2026-12-01', bodyMd: 'Old' })
+    .returning();
+  const [report] = (await get('/reports?period=month')).reports;
+  expect(report).toMatchObject({ periodEnd: '2026-12-31', edited: false, items: 3, highlights: [{ title: 'Cart' }] });
+  expect((await get('/reports?period=week')).reports).toEqual([]);
+  const { body } = await call('PATCH', `/reports/${row!.id}`, { bodyMd: 'New' });
+  expect(body).toMatchObject({ bodyMd: 'New', edited: true });
+  expect((await call('PATCH', `/reports/${row!.id}`, { edited: false })).status).toBe(400);
+  expect((await call('POST', '/reports/month/generate')).status).toBe(404);
+});
+
+test('errors are clear and never show internals', async () => {
+  const headers = { host: 'localhost', 'content-type': 'application/json' };
+  const broken = await app.inject({ method: 'PATCH', url: `/api/items/${shop.ids.Login}`, headers, payload: '{' });
+  expect([broken.statusCode, broken.json().error.code]).toEqual([400, 'bad_request']);
+  expect((await call('GET', '/nothing')).body.error.code).toBe('not_found');
+
+  database.db.$client.close();
+  const { status, body } = await call('GET', '/items');
+  expect([status, body.error.code]).toEqual([500, 'internal']);
+  expect(Object.keys(body)).toEqual(['error']);
+  expect(JSON.stringify(body)).not.toMatch(/select|closed|\.ts|\bat /i);
+  expect(errors).toEqual([expect.stringContaining('GET /api/items failed')]);
+});

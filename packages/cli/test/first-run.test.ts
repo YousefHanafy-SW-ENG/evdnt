@@ -10,6 +10,7 @@ import { addEmailCommand, doctorCommand } from '../src/setup';
 let home: ReturnType<typeof createHome>;
 let ai: ReturnType<typeof mockAi>;
 let out: string[];
+const showDashboard = async () => {};
 let asked: number;
 let answer: boolean;
 const user = (isInteractive = true) => ({
@@ -56,34 +57,34 @@ const savedSessions = async () => {
 };
 
 test('asks once, then covers the last 7 days', async () => {
-  await runEvdnt({}, ai, user());
+  await runEvdnt({}, ai, user(), showDashboard);
   expect(out.slice(0, 3)).toEqual([
     'Found 2 projects from the last 7 days, from Claude Code (~/.claude).',
     'Secrets are removed, then your own mock reads the text and writes the summaries.',
     'This takes about 2 minutes.',
   ]);
   expect(await savedSessions()).toEqual(['a', 'b', 'c']);
-  await runEvdnt({}, ai, user());
+  await runEvdnt({}, ai, user(), showDashboard);
   expect(asked).toBe(1);
 });
 
 test('stopping saves and sends nothing, and the next run asks again', async () => {
   answer = false;
-  await runEvdnt({}, ai, user());
+  await runEvdnt({}, ai, user(), showDashboard);
   expect(process.exitCode).toBe(130);
   expect(out.at(-1)).toContain('Nothing was saved or sent');
   expect(existsSync(join(home.home, '.evdnt'))).toBe(false);
   expect(ai.calls).toBe(0);
-  await runEvdnt({}, ai, user());
+  await runEvdnt({}, ai, user(), showDashboard);
   expect(asked).toBe(2);
 });
 
 test('without a terminal it stops, unless --yes', async () => {
-  await runEvdnt({}, ai, user(false));
+  await runEvdnt({}, ai, user(false), showDashboard);
   expect(process.exitCode).toBe(1);
   expect(out.at(-1)).toContain('evdnt --yes');
   expect(existsSync(join(home.home, '.evdnt'))).toBe(false);
-  await runEvdnt({ yes: true }, ai, user(false));
+  await runEvdnt({ yes: true }, ai, user(false), showDashboard);
   expect(asked).toBe(0);
   expect(await savedSessions()).toHaveLength(3);
 });
@@ -91,7 +92,7 @@ test('without a terminal it stops, unless --yes', async () => {
 test('saves CLAUDE_CONFIG_DIR as a folder', async () => {
   home.write('.claude-work/projects/p/x.jsonl', '');
   vi.stubEnv('CLAUDE_CONFIG_DIR', join(home.home, '.claude-work'));
-  await runEvdnt({}, ai, user());
+  await runEvdnt({}, ai, user(), showDashboard);
   expect(out[0]).toContain('(~/.claude, ~/.claude-work)');
   expect(JSON.parse(readFileSync(join(home.home, '.evdnt/config.json'), 'utf8')).sources).toEqual([
     { tool: 'claude_code', label: 'personal', path: '~/.claude' },
@@ -102,7 +103,7 @@ test('saves CLAUDE_CONFIG_DIR as a folder', async () => {
 test('without an AI only stats are saved, and it says how to add one', async () => {
   ai.status = { status: 'not_installed', fix: 'Install it.' };
   ai.onDay = () => ({ ...fail('timeout', 'Not installed.'), cause: 'not_installed' }) as never;
-  await runEvdnt({}, ai, user());
+  await runEvdnt({}, ai, user(), showDashboard);
   expect(out.slice(0, 3).join('\n')).toMatch(/No AI found, so evdnt saves only stats[\s\S]*Install it\./);
   expect(out.join('\n')).toContain('only the stats were saved. Install it.');
   expect(await savedSessions()).toEqual(['a', 'b', 'c']);
@@ -111,13 +112,13 @@ test('without an AI only stats are saved, and it says how to add one', async () 
 test('evdnt email or doctor before the first run does not replace the question', async () => {
   await addEmailCommand('me@work.example');
   await doctorCommand(ai);
-  await runEvdnt({}, ai, user());
+  await runEvdnt({}, ai, user(), showDashboard);
   expect(asked).toBe(1);
 });
 
 test('no session folder is a clear message', async () => {
   vi.stubEnv('HOME', join(home.home, 'empty'));
-  await runEvdnt({}, ai, user());
+  await runEvdnt({}, ai, user(), showDashboard);
   expect(out).toEqual([expect.stringContaining('No Claude Code sessions found in ~/.claude.')]);
   expect(process.exitCode).toBe(1);
 });
@@ -129,7 +130,7 @@ test('a run names an unlisted email with my name in one line', async () => {
   for (const author of ['Me <1+me@users.noreply.github.com>', 'Bob <bob@example.com>', 'Me <$(rm)@x.example>']) {
     home.git('shop', at, 'commit', '-q', '--allow-empty', '-m', 'x', `--author=${author}`);
   }
-  await runEvdnt({}, ai, user());
+  await runEvdnt({}, ai, user(), showDashboard);
   const lines = out.filter((line) => line.includes('evdnt email'));
   expect(lines).toEqual([expect.stringMatching(/run: evdnt email 1\+me@users\.noreply\.github\.com$/)]);
 });

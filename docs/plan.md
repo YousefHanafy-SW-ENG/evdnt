@@ -244,6 +244,8 @@ The chosen design is **Modern** on the [evdnt dashboard canvas](https://claude.a
 - `GET /projects`, `PATCH /projects/:id`
 - `GET /reports`, `POST /reports/:period/generate`, `PATCH /reports/:id`
 - `GET /stats`
+- `GET /search?q=`, `GET /status` (last run, for the sidebar)
+- `GET /items?hidden=true` and `GET /projects?hidden=true` list what is hidden, to unhide it
 - `POST /login` when `EVDNT_PASSWORD` is set; every other route then needs the session cookie.
 
 ## Running it
@@ -285,6 +287,7 @@ There are two ways in, and each has its own lock:
 Rules the server follows:
 
 - Five wrong passwords from one IP address block that address for 15 minutes, so a stranger guessing cannot lock you out.
+- Behind a proxy, the visitor’s address comes only from a header that the proxy always replaces: `X-Real-IP` on Railway, `Fly-Client-IP` on Fly.io, or the one named in `EVDNT_IP_HEADER`. Never from `X-Forwarded-For`, which a visitor can fake.
 - The session cookie is signed, `HttpOnly`, `Secure` and `SameSite=Lax`, and lasts 30 days.
 - Changing the password logs out every device, because the cookie signing key is derived from it.
 - Unless it listens on localhost only, the server refuses to start with no password or one shorter than 12 characters.

@@ -89,3 +89,24 @@ test('the progress line moves in a terminal', async () => {
   expect(written.at(-1)!.length).toBeLessThan(50);
   progress.stop();
 });
+
+test('the dashboard opens after saving, also when the AI fails', async () => {
+  const show = vi.fn(async () => {});
+  const user = (isInteractive: boolean) => ({ isInteractive: () => isInteractive, waitForEnter: async () => true });
+  const ai = mockAi();
+  await runEvdnt({ open: false }, ai, user(true), show);
+  await runEvdnt({}, ai, user(false), show);
+  expect(show).not.toHaveBeenCalled();
+  await runEvdnt({}, ai, user(true), show);
+  expect(show).toHaveBeenCalledTimes(1);
+
+  ai.onDay = () => fail('usage_limit', 'Limit reached');
+  home.prompt('c', 'shop', `${new Date().toLocaleDateString('sv')} 00:00`, 'third');
+  await runEvdnt({}, ai, user(true), show);
+  expect(out.join('\n')).toContain('Limit reached');
+  expect(show).toHaveBeenCalledTimes(2);
+
+  home.write('.evdnt/config.json', '{');
+  await runEvdnt({}, ai, user(true), show);
+  expect(show).toHaveBeenCalledTimes(2);
+});

@@ -12,7 +12,8 @@
     "typecheck": "pnpm -r run typecheck",
     "test": "vitest run",
     "test:watch": "vitest",
-    "evdnt": "node packages/cli/dist/index.js"
+    "evdnt": "node packages/cli/dist/index.js",
+    "demo": "node packages/server/dist/demo/demo.js"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

@@ -44,12 +44,12 @@ export function createProgram({ showExtras = false } = {}): Command {
         .argParser(parseDays)
         .hideHelp(!showExtras),
     )
-    .addOption(new Option('--no-open', 'do not open the browser').hideHelp(!showExtras))
+    .addOption(new Option('--no-open', 'save and exit, without the dashboard').hideHelp(!showExtras))
     .addOption(
       new Option('--yes', 'start the first run without waiting for Enter').hideHelp(!showExtras),
     )
     .addOption(new Option('--all', 'with --help, also show the extras').hideHelp(!showExtras))
-    .action((options: { days?: number; yes?: boolean }) => runEvdnt(options));
+    .action((options: { days?: number; yes?: boolean; open: boolean }) => runEvdnt(options));
 
   const mainCommands = [
     program

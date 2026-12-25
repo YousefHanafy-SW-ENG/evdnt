@@ -1,9 +1,10 @@
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  entry: ['src/index.ts'],
+  // `types` is what the web app imports. `demo` is only for this repo, see `pnpm demo`.
+  entry: ['src/index.ts', 'src/types.ts', 'src/demo/demo.ts'],
   format: ['esm'],
   target: 'node22',
-  dts: true,
+  dts: { entry: ['src/index.ts', 'src/types.ts'] },
   clean: true,
 });

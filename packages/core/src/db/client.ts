@@ -1,5 +1,6 @@
-import { mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { mkdirSync, realpathSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createClient } from '@libsql/client';
 import { drizzle } from 'drizzle-orm/libsql';
@@ -29,6 +30,16 @@ export function databaseFile(url: string | undefined): string | undefined {
   return url.startsWith('file:') ? url.slice('file:'.length).replace(/\?.*$/, '') : undefined;
 }
 
+/** Tells two databases apart without showing where they are. The file has to exist. */
+export function databaseId(url = process.env.DATABASE_URL): string {
+  const file = databaseFile(url);
+  const place = file === undefined ? url!.replace(/[?#].*$/, '') : realpathSync(resolve(file));
+  return createHash('sha256').update(place).digest('hex').slice(0, 32);
+}
+
+/** How long to wait for another evdnt that is writing, such as the dashboard during a run. */
+const BUSY_TIMEOUT_MS = 5000;
+
 /** Connects without creating or changing any table. */
 export function connectDatabase(options: DatabaseOptions = {}) {
   const url = options.url || process.env.DATABASE_URL;
@@ -37,6 +48,7 @@ export function connectDatabase(options: DatabaseOptions = {}) {
     url: isOwnPath ? pathToFileURL(databaseFile(url)!).href : url,
     // A token from the environment is not for a database that was passed in.
     authToken: options.authToken || (options.url ? undefined : process.env.DATABASE_AUTH_TOKEN) || undefined,
+    timeout: BUSY_TIMEOUT_MS,
   });
   return drizzle(client, { schema });
 }
