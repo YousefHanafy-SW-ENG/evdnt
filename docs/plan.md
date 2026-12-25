@@ -210,7 +210,7 @@ Numbers (time, commit counts, prompt counts) are computed in code, never by the 
 
 A React + Vite + Tailwind single-page app, served by the same Fastify server that exposes a small JSON API. Built into the npm package, so `evdnt` opens it with no extra install.
 
-The chosen design is **Modern** on the [evdnt dashboard canvas](https://claude.ai/artifact/Hbb7j3X2hvx2QYL382t3vF), in dark and light. The screens and both logos (evdnt-logo-transparent for light, evdnt-logo-transparent-dark for dark) are in `docs/design`; read `docs/design/README.md` first.
+The chosen design is **Modern**, in dark and light. The screens and both logos (evdnt-logo-transparent for light, evdnt-logo-transparent-dark for dark) are in `docs/design`; read `docs/design/README.md` first.
 
 **UI libraries**
 
@@ -226,7 +226,7 @@ The charts on Stats and Projects are plain CSS, without a chart library: they ar
 
 **Theme:** dark, light or system, switched from the sidebar and remembered in the browser. All colors are CSS variables, so components never hard-code one.
 
-**Phones** (820 px and narrower), designed on the same canvas:
+**Phones** (820 px and narrower), from the same design:
 
 - The sidebar becomes a top bar (logo, theme, search) and a bottom tab bar: Timeline, Interview, Bullets, Reports, More. More opens a sheet with Projects and Stats.
 - A work item opens full screen with a back button; Copy bullet and Edit stay pinned at the bottom.
