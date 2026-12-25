@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { openDatabase } from '@evdnt/core';
 import { runDashboard } from '../dashboard';
+import { DemoAi } from './demo-ai';
 import { addSampleData } from './sample-data';
 
 // `pnpm demo`: the dashboard with invented work, in a database that is deleted at the end. It never
@@ -18,6 +19,9 @@ try {
   console.log('Demo with invented sample data. Changes are gone when it stops.');
   await runDashboard({
     databaseUrl,
+    // Never a real AI, and never the lock file of the real evdnt.
+    ai: new DemoAi(),
+    lock: async () => () => {},
     webFolder: fileURLToPath(new URL('../../../web/dist', import.meta.url)),
     ...(process.argv.includes('--no-open') && { openBrowser: () => {} }),
   });

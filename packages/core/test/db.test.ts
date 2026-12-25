@@ -70,7 +70,7 @@ const commit = (projectId: string) => ({
   deletions: 3,
 });
 
-const report = { period: 'week' as const, periodStart: '2026-12-14', bodyMd: '# Week' };
+const report = { period: 'week' as const, periodStart: '2026-12-14', headline: 'Good', highlights: [{ itemId: 'i', projectId: 'p', title: 'Cart', text: 'Works' }]};
 
 async function expectUniqueError(insert: PromiseLike<unknown>, columns: string) {
   const error = await Promise.resolve(insert).then(

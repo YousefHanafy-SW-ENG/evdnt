@@ -1,4 +1,4 @@
-import type { DaysReply, ItemPatch, ItemsReply, ProjectPatch, ProjectsReply, WorkItem } from '@evdnt/server/types';
+import type { DaysReply, ItemPatch, ItemsReply, ProjectPatch, ProjectsReply, ReportPatch, ReportPeriod, ReportReply, WorkItem } from '@evdnt/server/types';
 import {
   focusManager,
   keepPreviousData,
@@ -9,14 +9,17 @@ import {
 } from '@tanstack/react-query';
 import {
   ApiError,
+  generateReport,
   getDays,
   getItem,
   getItems,
   getProjects,
+  getReport,
   getStats,
   getStatus,
   patchItem,
   patchProject,
+  patchReport,
   search,
 } from './api';
 
@@ -87,6 +90,37 @@ export const useSearch = (text: string) =>
     placeholderData: keepPreviousData,
   });
 
+/** Asks again every moment while the server is writing the report. */
+export const useReport = (period: ReportPeriod, date: string | undefined) =>
+  useQuery({
+    queryKey: ['report', period, date],
+    queryFn: ({ signal }) => getReport(period, date, signal),
+    refetchInterval: ({ state }) => (state.data?.writing.state === 'running' ? 1500 : false),
+  });
+
+/** Both changes of a report answer with the whole report, so it can be shown without asking again. */
+function useReportChange<T>(change: (input: T) => Promise<ReportReply>) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: change,
+    onSuccess: async (reply) => {
+      await client.cancelQueries({ queryKey: ['report', reply.period] });
+      // The same report can be here under several addresses, such as with and without its date.
+      client.setQueriesData<ReportReply>({ queryKey: ['report', reply.period] }, (old) =>
+        old?.start === reply.start ? reply : old,
+      );
+    },
+  });
+}
+
+export const useGenerateReport = () =>
+  useReportChange((input: { period: ReportPeriod; date: string; replaceEdits: boolean }) =>
+    generateReport(input.period, input.date, input.replaceEdits),
+  );
+
+export const useEditReport = () =>
+  useReportChange(({ id, patch }: { id: string; patch: ReportPatch }) => patchReport(id, patch));
+
 /** Changes a project. Turning it on or off changes every screen, so all of them are read again. */
 export function useEditProject() {
   const client = useQueryClient();
@@ -107,7 +141,7 @@ export function useEditProject() {
           },
       );
       // Kept answers of other screens would flash the hidden entries once more.
-      if (patch.hidden) for (const key of ['days', 'items', 'stats', 'search']) client.removeQueries({ queryKey: [key] });
+      if (patch.hidden) for (const key of ['days', 'items', 'stats', 'search', 'report']) client.removeQueries({ queryKey: [key] });
       void client.invalidateQueries();
     },
   });

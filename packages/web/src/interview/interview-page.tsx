@@ -124,7 +124,7 @@ function Practice({ stories }: { stories: WorkItem[] }) {
   return (
     <>
       {skills.length > 0 && (
-        <div className="-mt-7 mb-5 flow-root">
+        <div className="-mt-1 mb-5">
           <FilterLinks
             label="Filter by skill"
             options={[{ id: undefined, name: 'All skills' }, ...skills.map((name) => ({ id: name, name }))]}

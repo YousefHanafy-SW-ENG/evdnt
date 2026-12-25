@@ -43,7 +43,7 @@ The CLI does all the capture and AI work on your laptop. The dashboard reads and
 6. **Summarize with AI.** Skip hidden projects and every project day that did not change since it was last saved. When a day got new work, summarize that whole day again. One call per project per day returns structured JSON: a day summary plus a list of work items (title, type, problem, what I did, result, interview story, the interview question it answers best, resume bullet, tech, skills).
 7. **Merge.** If the project has entries from the last 30 days, one more call compares all the new entries of that project day with them. An entry that continues an older one updates it, with a text that combines both, so the older days’ story is not lost.
 8. **Save** each project day in one transaction: sessions, commits, the day entry and work items. After the last one, set `last_run_at`.
-9. **Finish.** Build any weekly, monthly or yearly report whose period has just ended. Then print one line per work item and open the dashboard: the online page if there is one, otherwise localhost.
+9. **Finish.** Build the reports of the last finished week, month and year if they are missing, one AI call each, and any report requested on the online dashboard. A failed report is tried again on the next run. Then print one line per work item and open the dashboard: the online page if there is one, otherwise localhost.
 
 Rules for days:
 
@@ -109,7 +109,7 @@ Rules:
 - `evdnt --days 3` goes over a fixed number of past days again (unchanged days are skipped); `evdnt --no-open` skips the browser.
 - `evdnt folder <path> <label>` adds another session folder.
 - `evdnt email <address>` adds another email you commit with, such as GitHub’s private noreply address. Built in step 7.
-- `evdnt report week|month|year` prints a report as markdown.
+- `evdnt report week|month|year [date]` prints a report as markdown, and writes it first if there is none. `date` is any day in an older period.
 - `evdnt export` and `evdnt import <file>` move all data as JSON.
 
 Hiding a project, renaming it and editing entries happen in the dashboard, not in commands.
@@ -137,7 +137,7 @@ Seven tables, one Drizzle schema, the same in a local SQLite file and in Turso. 
 | `commits` | id, project\_id, sha, committed\_at, message, files\_changed, insertions, deletions | Unique on project + sha |
 | `days` | id, date, project\_id, summary\_md, created\_at | One row per date and project, so two laptops never overwrite each other; the Timeline joins them |
 | `work_items` | id, project\_id, day\_id, title, type, problem, what\_i\_did, result, interview\_story, interview\_question, resume\_bullet, tech (JSON), skills (JSON), star, used\_in\_interview, hidden, edited\_fields (JSON), first\_date, last\_date, updated\_at | The career layer; multi-day work updates `last_date`; fields you edited by hand are listed in edited\_fields and never overwritten |
-| `reports` | id, period (week, month, year), period\_start, body\_md, edited, created\_at | Rollups; `edited` stops regeneration overwriting your changes |
+| `reports` | id, period (week, month, year), period\_start, headline, highlights, learned, next, source\_hash, edited, settled, created\_at | The markdown is made from the parts. `source_hash` shows whether there is new work; `edited` stops regeneration overwriting your changes; `settled` means that the period is over and its last version is written |
 | `meta` | key, value | `last_run_at` per laptop and session folder; for each project day, a hash of the saved work and an `unfinished` mark; the text of an entry before its last merge |
 
 Rule: `sessions` and `commits` are never edited by hand. If you continue an old session, evdnt captures it again and refreshes that day. `days`, `work_items` and `reports` are editable in the dashboard.
@@ -188,7 +188,7 @@ Taken from the [Codex](https://github.com/openai/codex) and [Gemini CLI](https:/
 
 - `day.md`: input = one project’s redacted extract + commits for one day; output = JSON `{ summary, items: [{ title, type, problem, what_i_did, result, interview_story, interview_question, resume_bullet, tech[], skills[] }] }`.
 - `merge.md`: input = all new items of one project day + the project’s items from the last 30 days; output = JSON `{ matches: [{ existing, new[], combined }] }`, where `combined` is a full item that keeps the older days’ story.
-- `week.md`, `month.md`, `year.md`: input = the smaller summaries and items; output = markdown.
+- `report.md`, for a week, month or year: input = the saved day summaries and entries, never sessions and nothing hidden; output = JSON with a headline, up to 5 highlights that each name an entry id, what I learned, and a suggestion for next time. Code checks the ids, refuses numbers that are not in the input, counts the totals, and makes the markdown.
 
 **Rules in every prompt:** first person, plain words, no code, no secrets, never invent numbers, skip trivial work. Validate every JSON reply with Zod; on a bad reply, retry once, then save a stats-only entry and mark the day unfinished.
 
@@ -233,7 +233,7 @@ The charts on Stats and Projects are plain CSS, without a chart library: they ar
 - **Projects:** each project with its items and totals; rename, set client, hide.
 - **Interview prep:** starred stories, each beside the interview question it answers; filter by skill; mark as used.
 - **Resume bullets:** tick bullets and a CV section builds itself beside the list; filter by project; copy the section.
-- **Reports:** week, month and year rollups; generate, edit, regenerate.
+- **Reports:** week, month and year rollups; generate, edit, regenerate, copy as markdown. Weeks start on Sunday. The current period can be generated any time and shows that it is still in progress; after it ends, `evdnt` writes it once more. When there is new work since, the page offers Regenerate. The server writes a report in the background and shares the run lock with `evdnt`.
 - **Stats:** active days heatmap, items per project, items by type, top tech, and the busiest weekday once the log covers two weeks.
 
 **Search** (⌘K) is on every screen and finds work items, projects and screens through `GET /search?q=`.
@@ -244,7 +244,7 @@ The charts on Stats and Projects are plain CSS, without a chart library: they ar
 - `GET /items` (filters: project, tech, skill, star), `GET /items/:id`, `PATCH /items/:id`
 - Entries have no commit count, although the design shows one: evdnt does not know which commit belongs to which entry. Commits are counted per project and day.
 - `GET /projects`, `PATCH /projects/:id`
-- `GET /reports`, `POST /reports/:period/generate`, `PATCH /reports/:id`
+- `GET /reports?period=&date=`, `POST /reports/:period/generate`, `PATCH /reports/:id`
 - `GET /stats`
 - `GET /search?q=`, `GET /status` (last run, for the sidebar)
 - `GET /items?hidden=true` and `GET /projects?hidden=true` list what is hidden, to unhide it
@@ -310,7 +310,7 @@ One TypeScript monorepo with pnpm workspaces, published to npm as a single `evdn
 evdnt/
   packages/
     core/      schema (Drizzle), db client, capture, redact, git, AI, merge, reports
-      prompts/ day.md, merge.md, week.md, month.md, year.md
+      prompts/ day.md, merge.md, report.md
     cli/       commander: evdnt (default), online, doctor; extras: folder, report, export, import
     server/    Fastify API + serves the built web app + optional password login
     web/       React + Vite + Tailwind dashboard

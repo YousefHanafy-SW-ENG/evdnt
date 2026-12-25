@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { connect } from 'node:net';
-import { databaseId, openDatabase } from '@evdnt/core';
+import { databaseId, openDatabase, type AiProvider } from '@evdnt/core';
 import { DATABASE_HEADER, startServer } from './server';
 
 const FIRST_PORT = 4000;
@@ -12,6 +12,9 @@ export interface DashboardOptions {
   databaseAuthToken?: string;
   password?: string;
   webFolder: string;
+  /** See `ServerOptions`. */
+  ai?: AiProvider;
+  lock?: () => Promise<() => void>;
   port?: number;
   openBrowser?: (url: string) => void;
   /** Resolves when the dashboard should stop. */
@@ -20,7 +23,7 @@ export interface DashboardOptions {
 
 /** Shows the dashboard in the browser until Ctrl+C, or opens the one that already runs. */
 export async function runDashboard(options: DashboardOptions): Promise<void> {
-  const { password, webFolder, port: firstPort = FIRST_PORT } = options;
+  const { password, webFolder, ai, lock, port: firstPort = FIRST_PORT } = options;
   const { openBrowser = openInBrowser, untilStopped = untilInterrupted } = options;
   const db = await openDatabase({ url: options.databaseUrl, authToken: options.databaseAuthToken });
   try {
@@ -35,7 +38,7 @@ export async function runDashboard(options: DashboardOptions): Promise<void> {
         return;
       }
       const onError = (message: string) => console.error(`! ${message}`);
-      const server = await startServer({ db, password, webFolder, databaseId: id, port, onError }).catch(
+      const server = await startServer({ db, password, webFolder, ai, lock, databaseId: id, port, onError }).catch(
         (error: NodeJS.ErrnoException) => {
           // Taken since the check.
           if (error.code === 'EADDRINUSE') return undefined;

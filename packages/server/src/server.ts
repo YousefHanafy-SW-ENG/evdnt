@@ -1,6 +1,6 @@
 import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
-import type { Database } from '@evdnt/core';
+import { acquireRunLock, periodStart, type AiProvider, type Database } from '@evdnt/core';
 import fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import {
   findIpHeader,
@@ -14,6 +14,7 @@ import {
 import { Editor } from './edit';
 import { ApiError, errorHandler, notFound } from './errors';
 import * as log from './log';
+import { ReportWriter } from './report-writer';
 import * as schemas from './schemas';
 import type {
   Day,
@@ -21,8 +22,7 @@ import type {
   ItemsReply,
   Project,
   ProjectsReply,
-  Report,
-  ReportsReply,
+  ReportReply,
   SearchReply,
   StatsReply,
   StatusReply,
@@ -41,6 +41,10 @@ export interface ServerOptions {
   ipHeader?: string;
   /** Lets another evdnt on this laptop see which database this server shows. Only sent on localhost. */
   databaseId?: string;
+  /** Writes reports. Without one, a report is requested for the next evdnt on a laptop. */
+  ai?: AiProvider;
+  /** Keeps a report and a run of evdnt on this laptop apart. */
+  lock?: () => Promise<() => void>;
   /** For errors that the browser is not told about. */
   onError?: (message: string) => void;
 }
@@ -95,8 +99,12 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     throw new Error(`EVDNT_PASSWORD is too short. Use at least ${MIN_PASSWORD_LENGTH} characters.`);
   }
 
+  const editor = new Editor(db);
+  const writer = new ReportWriter(db, editor, options.ai, options.lock ?? acquireRunLock, onError);
+
   const app = fastify({ forceCloseConnections: true, bodyLimit: 1024 * 1024 });
   app.setErrorHandler(errorHandler(onError));
+  app.addHook('onClose', () => writer.stop());
 
   app.addHook('onRequest', async (request, reply) => {
     reply.headers(SECURITY_HEADERS);
@@ -126,7 +134,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
           throw new ApiError(401, 'not_logged_in', 'Log in first.');
         }
       });
-      addRoutes(api, db);
+      addRoutes(api, db, editor, writer);
       api.setNotFoundHandler(async () => {
         throw notFound('This address');
       });
@@ -208,9 +216,7 @@ function addLogin(app: FastifyInstance, sessions: Sessions, ipHeader: string | u
   });
 }
 
-function addRoutes(api: FastifyInstance, db: Database): void {
-  const editor = new Editor(db);
-
+function addRoutes(api: FastifyInstance, db: Database, editor: Editor, writer: ReportWriter): void {
   api.get('/status', async (request): Promise<StatusReply> => {
     schemas.noQuery.parse(request.query);
     return log.getStatus(db);
@@ -242,13 +248,20 @@ function addRoutes(api: FastifyInstance, db: Database): void {
     return log.getProject(db, id);
   });
 
-  api.get('/reports', async (request): Promise<ReportsReply> => {
-    return log.getReports(db, schemas.reportsQuery.parse(request.query).period);
+  api.get('/reports', async (request): Promise<ReportReply> => {
+    return writer.view(schemas.reportsQuery.parse(request.query));
   });
-  api.patch('/reports/:id', async (request): Promise<Report> => {
+  api.post('/reports/:period/generate', async (request): Promise<ReportReply> => {
+    const { period } = schemas.periodParams.parse(request.params);
+    const { date, replaceEdits } = schemas.generateSchema.parse(request.body);
+    await writer.start({ period, start: periodStart(period, date) }, replaceEdits);
+    return writer.view({ period, date });
+  });
+  api.patch('/reports/:id', async (request): Promise<ReportReply> => {
     const { id } = schemas.idParams.parse(request.params);
     await editor.editReport(id, schemas.reportPatchSchema.parse(request.body));
-    return log.getReport(db, id);
+    const target = await log.findReportTarget(db, id);
+    return writer.view({ period: target.period, date: target.start });
   });
 
   api.get('/stats', async (request): Promise<StatsReply> => {

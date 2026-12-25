@@ -84,6 +84,16 @@ export function createHome() {
   };
 }
 
+/** The ids of the entries in the input of a report. */
+export const entryIds = (input: string) => [...input.matchAll(/<entry id="([^"]+)">/g)].map(([, id]) => id!);
+
+export const reportReply = (input: string, headline = 'I built things.') => ({
+  headline,
+  highlights: entryIds(input).slice(0, 1).map((entry) => ({ entry, text: 'It works now.' })),
+  learned: 'I learned a thing.',
+  next: 'I should test more.',
+});
+
 /** An AI whose answers are set by the test. Replies go through the real validation. */
 export function mockAi() {
   const ai = {
@@ -96,8 +106,16 @@ export function mockAi() {
     /** Items, or a failure, for one project day. */
     onDay: (_input: string): ItemText[] | Failure | Promise<ItemText[]> => [item('Cart')],
     onMerge: (_input: string): object[] | Failure => [],
+    reportInputs: [] as string[],
+    /** The whole reply for one report, or a failure. */
+    onReport: (input: string): object | Failure | Promise<object> => reportReply(input),
     async summarize(prompt: { instructions: string; schema: { parse(v: unknown): unknown } }, input: string) {
       ai.calls++;
+      if (prompt.instructions.includes('You write my report')) {
+        ai.reportInputs.push(input);
+        const report = await ai.onReport(input);
+        return 'status' in report ? report : { status: 'ok', data: prompt.schema.parse(report) };
+      }
       const isMerge = prompt.instructions.includes('You keep my work log tidy');
       (isMerge ? ai.mergeInputs : ai.dayInputs).push(input);
       const reply = await (isMerge ? ai.onMerge(input) : ai.onDay(input));

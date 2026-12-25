@@ -88,12 +88,14 @@ function Builder({ items }: { items: WorkItem[] }) {
 
   return (
     <>
-      <FilterLinks
-        label="Filter by project"
-        options={[{ id: undefined, name: 'All work' }, ...projects]}
-        selected={project}
-        to={(id) => (id ? `/bullets?project=${id}` : '/bullets')}
-      />
+      <div className="mt-6">
+        <FilterLinks
+          label="Filter by project"
+          options={[{ id: undefined, name: 'All work' }, ...projects]}
+          selected={project}
+          to={(id) => (id ? `/bullets?project=${id}` : '/bullets')}
+        />
+      </div>
       <div className="mt-5 flex items-start gap-8 phone:flex-col phone:items-stretch phone:gap-6">
         {shown.length === 0 ? (
           <div className="min-w-0 flex-[1.2_1_420px]">

@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, type ChildProcess } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { aiFolder } from '../home';
@@ -64,6 +64,7 @@ export class ClaudeCodeProvider implements AiProvider {
   calls = 0;
   readonly #model: string;
   readonly #timeoutMs: number;
+  readonly #running = new Set<ChildProcess>();
 
   constructor({ model = 'sonnet', timeoutMs = 5 * 60_000 }: ClaudeCodeOptions = {}) {
     this.#model = model;
@@ -94,6 +95,10 @@ export class ClaudeCodeProvider implements AiProvider {
     });
   }
 
+  stop(): void {
+    for (const child of this.#running) child.kill('SIGKILL');
+  }
+
   async #ask(instructions: string, input: string): Promise<string> {
     this.calls++;
     const cwd = aiFolder();
@@ -113,6 +118,7 @@ export class ClaudeCodeProvider implements AiProvider {
           windowsHide: true,
         },
         (error, stdout, stderr) => {
+          this.#running.delete(child);
           const reply = parseOutput(stdout);
           if (reply && !reply.is_error && typeof reply.result === 'string') {
             return resolve(reply.result);
@@ -129,6 +135,7 @@ export class ClaudeCodeProvider implements AiProvider {
           reject(toError(reply, stderr));
         },
       );
+      this.#running.add(child);
       // If claude stops before reading everything, the callback above reports why.
       child.stdin?.on('error', () => {});
       child.stdin?.end(input);

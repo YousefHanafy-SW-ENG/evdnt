@@ -83,7 +83,7 @@ test('an empty log gives empty replies', async () => {
   expect(await get('/days')).toMatchObject({ month: null, days: [], months: [] });
   expect(await get('/items')).toEqual({ items: [] });
   expect(await get('/projects')).toEqual({ month: null, projects: [] });
-  expect(await get('/reports')).toEqual({ reports: [] });
+  expect(await get('/reports')).toMatchObject({ period: 'month', items: 0, report: null, previous: null, after: null });
   expect(await get('/stats')).toMatchObject({ totals: { items: 0, firstDate: null }, busiestWeekdays: [] });
   expect(await get('/status')).toEqual({ lastRunAt: null, unfinishedDays: 0 });
 });
@@ -184,7 +184,7 @@ test('the busiest weekday needs two weeks of work, and can be shared', async () 
 });
 
 test('search finds entries, projects, reports and screens', async () => {
-  await database.db.insert(reports).values({ period: 'month', periodStart: '2026-12-01', bodyMd: 'Good' });
+  await database.db.insert(reports).values({ period: 'month', periodStart: '2026-12-01', headline: 'Good' });
   expect(await get('/search?q=acme')).toMatchObject({ projects: [{ name: 'api' }], items: [] });
   expect(titles((await get('/search?q=shop%20LOGIN')).items)).toEqual(['Login']);
   // `%` and `_` are plain text here.
@@ -192,20 +192,6 @@ test('search finds entries, projects, reports and screens', async () => {
   expect(titles((await get('/search?q=_')).items)).toEqual([]);
   expect(titles((await get('/search?q=december')).reports)).toEqual(['December 2026 report']);
   expect(titles((await get('/search?q=bullets')).screens)).toEqual(['Resume bullets']);
-});
-
-test('reports can be listed and edited, but not generated yet', async () => {
-  const [row] = await database.db
-    .insert(reports)
-    .values({ period: 'month', periodStart: '2026-12-01', bodyMd: 'Old' })
-    .returning();
-  const [report] = (await get('/reports?period=month')).reports;
-  expect(report).toMatchObject({ periodEnd: '2026-12-31', edited: false, items: 3, highlights: [{ title: 'Cart' }] });
-  expect((await get('/reports?period=week')).reports).toEqual([]);
-  const { body } = await call('PATCH', `/reports/${row!.id}`, { bodyMd: 'New' });
-  expect(body).toMatchObject({ bodyMd: 'New', edited: true });
-  expect((await call('PATCH', `/reports/${row!.id}`, { edited: false })).status).toBe(400);
-  expect((await call('POST', '/reports/month/generate')).status).toBe(404);
 });
 
 test('errors are clear and never show internals', async () => {

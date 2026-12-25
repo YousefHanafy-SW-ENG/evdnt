@@ -25,7 +25,9 @@ import { itemsBeforeDay, toText } from './items';
 import { acquireRunLock } from './lock';
 import { machineName } from './machine';
 import { getMeta, listMeta, metaKeys, setMeta } from './meta';
+import { writeDueReports, type ReportEvent } from '../reports/due';
 import { ProjectFinder } from './projects';
+import { oneLine, reasonOf } from './reason';
 import { saveDay, type DayText, type SavedItem } from './save';
 
 /** Days covered when there is no last run. */
@@ -37,7 +39,8 @@ export type DailyEvent =
   | { type: 'progress'; text: string }
   | { type: 'warning'; text: string }
   /** One project day was saved. `unfinished` says why it has no new text. */
-  | { type: 'day'; date: string; project: string; items: SavedItem[]; unfinished?: string };
+  | { type: 'day'; date: string; project: string; items: SavedItem[]; unfinished?: string }
+  | ReportEvent;
 
 export interface DailyOptions {
   provider: AiProvider;
@@ -49,6 +52,8 @@ export interface DailyOptions {
 export interface DailyResult {
   finished: number;
   unfinished: number;
+  /** Reports written in this run. */
+  reports: number;
   /** Why the AI could not be asked at all, or not anymore. */
   aiProblem?: FailureCause;
 }
@@ -178,7 +183,7 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
     inputs.push(...(await findChangedDays(db, date, captured, commitsByProject, visible)));
   }
 
-  const result: DailyResult = { finished: 0, unfinished: 0 };
+  const result: DailyResult = { finished: 0, unfinished: 0, reports: 0 };
   /** Set when asking the AI again is pointless in this run. */
   let stopped: string | undefined;
   for (const [i, input] of inputs.entries()) {
@@ -208,6 +213,11 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
       result.unfinished++;
       onEvent({ ...day, items: [], unfinished: reason });
     }
+  }
+
+  // After the days, because reports are made from them.
+  if (!stopped) {
+    result.reports = await writeDueReports(db, provider, { today, isComplete: !isIncomplete, onEvent });
   }
 
   // `--days 2` after a week away must not hide the days before it from the next run.
@@ -266,15 +276,4 @@ function failed(result: Exclude<SummaryResult<unknown>, { status: 'ok' }>): Writ
   const cause = result.status === 'unavailable' ? result.cause : undefined;
   const isFinal = cause && ['usage_limit', 'not_signed_in', 'not_installed'].includes(cause);
   return { unfinished: oneLine(result.reason), stop: isFinal ? cause : undefined };
-}
-
-/** Database errors repeat the whole query, with its data; the cause has the short reason. */
-export function reasonOf(error: unknown): string {
-  const { cause } = error as { cause?: unknown };
-  return oneLine(cause instanceof Error ? cause.message : String((error as Error).message ?? error));
-}
-
-function oneLine(text: string): string {
-  const line = redact(text).text.replace(/\s+/g, ' ').trim();
-  return line.length > 300 ? `${line.slice(0, 300)}…` : line;
 }

@@ -114,6 +114,15 @@ export const workItems = sqliteTable('work_items', {
     .$onUpdateFn(() => new Date()),
 });
 
+/** One entry that a report names, with the sentence about it. */
+export interface SavedHighlight {
+  itemId: string;
+  projectId: string;
+  /** For when the entry is gone, because evdnt wrote its day again. */
+  title: string;
+  text: string;
+}
+
 export const reports = sqliteTable(
   'reports',
   {
@@ -121,9 +130,18 @@ export const reports = sqliteTable(
     period: text('period', { enum: ['week', 'month', 'year'] }).notNull(),
     /** First day of the period. */
     periodStart: text('period_start').notNull(),
-    bodyMd: text('body_md').notNull(),
+    /** The text, in parts. The markdown is made from them, see `reports/markdown.ts`. */
+    headline: prose('headline'),
+    highlights: text('highlights', { mode: 'json' }).$type<SavedHighlight[]>().notNull().default([]),
+    learned: prose('learned'),
+    next: prose('next'),
+    /** Hash of the work it was written from, to notice new work. */
+    sourceHash: prose('source_hash'),
     /** Edited by hand, so regenerating needs confirmation. */
     edited: flag('edited'),
+    /** The period is over and evdnt has written the last version, so no run looks at it again. */
+    settled: flag('settled'),
+    /** When the text was written, so regenerating changes it. */
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('reports_period_period_start_unique').on(t.period, t.periodStart)],

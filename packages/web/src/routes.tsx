@@ -3,7 +3,8 @@ import { BulletsPage } from '@/bullets/bullets-page';
 import { Shell } from '@/components/shell';
 import { InterviewPage } from '@/interview/interview-page';
 import { ProjectsPage } from '@/projects/projects-page';
-import { CrashPage, NotBuiltPage, NotFoundPage } from '@/screens/other-pages';
+import { ReportsPage } from '@/reports/reports-page';
+import { CrashPage, NotFoundPage } from '@/screens/other-pages';
 import { StatsPage } from '@/stats/stats-page';
 import { TimelinePage } from '@/timeline/timeline-page';
 
@@ -17,7 +18,7 @@ export const routes: RouteObject[] = [
       { path: 'projects', element: <ProjectsPage /> },
       { path: 'interview', element: <InterviewPage /> },
       { path: 'bullets', element: <BulletsPage /> },
-      { path: 'reports', element: <NotBuiltPage title="Reports" /> },
+      { path: 'reports', element: <ReportsPage /> },
       { path: 'stats', element: <StatsPage /> },
       { path: '*', element: <NotFoundPage /> },
     ],

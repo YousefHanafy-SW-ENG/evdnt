@@ -36,12 +36,13 @@ afterEach(() => {
   home.remove();
 });
 
-/** Runs evdnt and returns the number of AI calls it made. */
+/** Runs evdnt and returns the number of AI calls for days. The calls for reports are in reports.test.ts. */
 async function run(options: { days?: number } = {}) {
   events = [];
-  const before = ai.calls;
+  const count = () => ai.dayInputs.length + ai.mergeInputs.length;
+  const before = count();
   await runDaily({ provider: ai, ...options, onEvent: (e) => events.push(e) });
-  return ai.calls - before;
+  return count() - before;
 }
 
 async function withDb<T>(use: (db: Database) => Promise<T>): Promise<T> {

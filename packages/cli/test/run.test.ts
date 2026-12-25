@@ -8,7 +8,10 @@ let home: ReturnType<typeof createHome>;
 let out: string[];
 
 beforeEach(() => {
+  // A Wednesday in the middle of a month, so that no report is due.
+  vi.useFakeTimers({ toFake: ['Date'] });
   home = createHome();
+  vi.setSystemTime(new Date(2026, 2, 11, 12));
   // Not the first run.
   home.write('.evdnt/machine', 'test-laptop\n');
   out = [];
@@ -24,6 +27,7 @@ beforeEach(() => {
   home.prompt('b', 'shop', at(0), 'second');
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   process.exitCode = undefined;

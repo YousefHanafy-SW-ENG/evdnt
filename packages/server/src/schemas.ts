@@ -1,6 +1,6 @@
-import { redact, WORK_ITEM_TYPES } from '@evdnt/core';
+import { redact, REPORT_PERIODS, WORK_ITEM_TYPES } from '@evdnt/core';
 import { z } from 'zod';
-import type { ItemPatch, LoginRequest, ProjectPatch, ReportPatch } from './types';
+import type { GenerateRequest, ItemPatch, LoginRequest, ProjectPatch, ReportPatch } from './types';
 
 /** Text typed by hand gets the same redaction as everything else evdnt saves. */
 const text = (max: number) =>
@@ -49,7 +49,22 @@ export const projectPatchSchema: z.ZodType<ProjectPatch> = z
   .partial()
   .refine(isGiven, NOTHING);
 
-export const reportPatchSchema: z.ZodType<ReportPatch> = z.strictObject({ bodyMd: requiredText(200_000) });
+export const reportPatchSchema: z.ZodType<ReportPatch> = z
+  .strictObject({
+    headline: requiredText(500),
+    highlights: z.array(z.strictObject({ itemId: z.uuid(), text: text(2000) })).max(50),
+    learned: text(20_000),
+    next: text(20_000),
+  })
+  .partial()
+  .refine(isGiven, NOTHING);
+
+const period = z.enum(REPORT_PERIODS);
+export const generateSchema: z.ZodType<GenerateRequest> = z.strictObject({
+  date: z.iso.date(),
+  replaceEdits: z.boolean().optional(),
+});
+export const periodParams = z.strictObject({ period });
 
 export const loginSchema: z.ZodType<LoginRequest> = z.strictObject({ password: z.string().max(1000) });
 
@@ -73,6 +88,6 @@ export const itemsQuery = z.strictObject({
   hidden: flag.default(false),
 });
 export const projectsQuery = z.strictObject({ hidden: flag.default(false) });
-export const reportsQuery = z.strictObject({ period: z.enum(['week', 'month', 'year']).optional() });
+export const reportsQuery = z.strictObject({ period: period.default('month'), date: z.iso.date().optional() });
 export const searchQuery = z.strictObject({ q: name });
 export const noQuery = z.strictObject({});

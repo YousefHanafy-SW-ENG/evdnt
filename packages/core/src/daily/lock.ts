@@ -21,6 +21,6 @@ export async function acquireRunLock(): Promise<() => void> {
   } catch (error) {
     client.close();
     if (!String((error as { code?: string }).code).startsWith('SQLITE_BUSY')) throw error;
-    throw new Error('evdnt is already running. Wait for it to finish, then try again.');
+    throw new Error('evdnt is already running, or the dashboard is writing a report. Wait for it to finish, then try again.');
   }
 }

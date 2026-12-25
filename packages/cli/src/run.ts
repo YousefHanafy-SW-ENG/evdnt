@@ -38,14 +38,16 @@ async function saveWork(days: number | undefined, provider: AiProvider): Promise
   const onEvent = (event: DailyEvent) => {
     if (event.type === 'progress') progress.show(event.text);
     else if (event.type === 'warning') progress.around(() => console.error(`! ${event.text}`));
+    else if (event.type === 'report') progress.around(() => console.log(reportLine(event)));
     else progress.around(() => dayLines(event).forEach((line) => console.log(line)));
   };
   try {
-    const { finished, unfinished, aiProblem } = await runDaily({ provider, days, onEvent });
+    const { finished, unfinished, reports, aiProblem } = await runDaily({ provider, days, onEvent });
     progress.stop();
     const calls = `${plural(provider.calls, 'AI call')}, ${duration(Date.now() - start)}`;
     if (finished + unfinished === 0) {
-      console.log(`Nothing new since the last run. ${calls}.`);
+      const what = reports > 0 ? `\nNo new work, but wrote ${plural(reports, 'report')}.` : 'Nothing new since the last run.';
+      console.log(`${what} ${calls}.`);
       return true;
     }
     if (aiProblem === 'not_installed') {
@@ -55,7 +57,8 @@ async function saveWork(days: number | undefined, provider: AiProvider): Promise
       return true;
     }
     const left = unfinished > 0 ? `, ${unfinished} unfinished` : '';
-    console.log(`\nSaved ${plural(finished, 'project day')}${left}. ${calls}.`);
+    const written = reports > 0 ? ` and ${plural(reports, 'report')}` : '';
+    console.log(`\nSaved ${plural(finished, 'project day')}${written}${left}. ${calls}.`);
     return true;
   } catch (error) {
     progress.stop();
@@ -76,12 +79,22 @@ export function dayLines(day: Extract<DailyEvent, { type: 'day' }>): string[] {
   );
 }
 
+export function reportLine(report: Extract<DailyEvent, { type: 'report' }>): string {
+  const start = `Report for ${report.name}`;
+  if (report.status === 'failed') {
+    return `${start} is not written yet, evdnt will try again next run: ${clean(report.reason)}`;
+  }
+  return report.status === 'written'
+    ? `${start} is ready`
+    : `${start} was not written again, because you edited it. To replace your text, use Regenerate in the dashboard.`;
+}
+
 /** Titles come from an AI, so they may not move the cursor or start a new line. */
 function clean(text: string): string {
   return text.replace(/[\p{Cc}\s]+/gu, ' ').trim();
 }
 
-function duration(ms: number): string {
+export function duration(ms: number): string {
   const seconds = Math.round(ms / 1000);
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }

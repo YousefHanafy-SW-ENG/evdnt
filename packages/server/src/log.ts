@@ -2,12 +2,22 @@ import {
   commits,
   dayWindow,
   days,
+  findReport,
   listMeta,
+  loadPeriodWork,
   localDate,
+  periodName,
+  periodStart,
   projects,
+  REPORT_PERIODS,
+  reportMarkdown,
+  reportRange,
   reports,
+  visibleHighlights,
   workItems,
   type Database,
+  type ReportPeriod,
+  type ReportTarget,
 } from '@evdnt/core';
 import { and, asc, desc, eq, gte, lt, lte, or, sql, type SQL } from 'drizzle-orm';
 import { notFound } from './errors';
@@ -19,9 +29,7 @@ import type {
   Project,
   ProjectRef,
   ProjectsReply,
-  Report,
-  ReportPeriod,
-  ReportsReply,
+  ReportReply,
   ScreenId,
   SearchReply,
   StatsReply,
@@ -31,7 +39,6 @@ import type {
 
 type ProjectRow = typeof projects.$inferSelect;
 type ItemRow = typeof workItems.$inferSelect;
-type ReportRow = typeof reports.$inferSelect;
 
 const isListed = and(eq(workItems.hidden, false), eq(projects.hidden, false))!;
 const monthOf = (date: string) => date.slice(0, 7);
@@ -142,19 +149,57 @@ export async function getProject(db: Database, id: string): Promise<Project> {
   return project;
 }
 
-export async function getReports(db: Database, period?: ReportPeriod): Promise<ReportsReply> {
-  const rows = await db
-    .select()
-    .from(reports)
-    .where(period ? eq(reports.period, period) : undefined)
-    .orderBy(desc(reports.periodStart), asc(reports.period));
-  return { reports: await withContents(db, rows) };
+/** One report with its numbers, and the periods around it. `writing` is added by the caller. */
+export async function getReport(
+  db: Database,
+  { period, date }: { period: ReportPeriod; date?: string },
+): Promise<Omit<ReportReply, 'writing'>> {
+  const { visible } = await loadProjects(db);
+  const { items } = await loadWork(db);
+  const today = localDate(new Date());
+  const current = periodStart(period, today);
+  const starts = [...new Set(items.map((item) => periodStart(period, item.date)))].sort();
+  // A new week has nothing to show on its first morning.
+  const start = date ? periodStart(period, date) : starts.includes(current) ? current : (starts.at(-1) ?? current);
+  const target = { period, start };
+
+  const work = await loadPeriodWork(db, target);
+  // Without any visible entry, the text would only tell about hidden ones.
+  const row = work.items.length > 0 ? await findReport(db, target) : undefined;
+  // The current period is always one step away, to write its report as soon as there is work.
+  const others = [...new Set([...starts, current])].sort();
+  return {
+    ...target,
+    name: periodName(target),
+    range: reportRange(target, work, today),
+    isCurrent: start === current,
+    previous: others.filter((other) => other < start).at(-1) ?? null,
+    after: others.find((other) => other > start) ?? null,
+    items: work.items.length,
+    projects: countProjects(work.items.map(({ item }) => item), visible),
+    report: row
+      ? {
+          id: row.id,
+          headline: row.headline,
+          highlights: (await visibleHighlights(db, row)).map(({ projectId, ...highlight }) => ({
+            ...highlight,
+            project: visible.get(projectId)!,
+          })),
+          learned: row.learned,
+          next: row.next,
+          edited: row.edited,
+          createdAt: row.createdAt.toISOString(),
+          markdown: await reportMarkdown(db, row, today),
+        }
+      : null,
+    isOutdated: row !== undefined && row.sourceHash !== work.hash,
+  };
 }
 
-export async function getReport(db: Database, id: string): Promise<Report> {
-  const [report] = await withContents(db, await db.select().from(reports).where(eq(reports.id, id)));
-  if (!report) throw notFound('This report');
-  return report;
+export async function findReportTarget(db: Database, id: string): Promise<ReportTarget> {
+  const [row] = await db.select().from(reports).where(eq(reports.id, id));
+  if (!row) throw notFound('This report');
+  return { period: row.period, start: row.periodStart };
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -246,7 +291,17 @@ export async function search(db: Database, q: string): Promise<SearchReply> {
   // A match in the title is most likely the one that is meant.
   const items = [...hits.filter((i) => matches(i.title)), ...hits.filter((i) => !matches(i.title))];
 
-  const allReports = await db.select().from(reports).orderBy(desc(reports.periodStart));
+  const periodsWithWork = new Set(
+    (await loadWork(db)).items.flatMap(({ date }) => REPORT_PERIODS.map((p) => `${p}:${periodStart(p, date)}`)),
+  );
+  const foundReports: SearchReply['reports'] = [];
+  for (const row of await db.select().from(reports).orderBy(desc(reports.periodStart), asc(reports.period))) {
+    const { id, period, periodStart: start, headline, learned, next } = row;
+    if (!periodsWithWork.has(`${period}:${start}`)) continue;
+    const title = `${periodName({ period, start })} report`;
+    const highlights = (await visibleHighlights(db, row)).map((h) => `${h.title}\n${h.text}`);
+    if (matches(title, headline, learned, next, ...highlights)) foundReports.push({ id, title, period, periodStart: start });
+  }
   return {
     screens: SCREENS.filter((s) => matches(s.title)),
     projects: rows
@@ -255,13 +310,7 @@ export async function search(db: Database, q: string): Promise<SearchReply> {
     items: items
       .slice(0, MAX_RESULTS)
       .map(({ projectId, ...item }) => ({ ...item, project: visible.get(projectId)! })),
-    reports: allReports
-      .map(({ id, period, periodStart, bodyMd }) => {
-        return { id, title: reportTitle(period, periodStart), period, periodStart, bodyMd };
-      })
-      .filter((r) => matches(r.title, r.bodyMd))
-      .slice(0, MAX_RESULTS)
-      .map(({ bodyMd: _, ...report }) => report),
+    reports: foundReports.slice(0, MAX_RESULTS),
   };
 }
 
@@ -426,52 +475,6 @@ async function loadUnfinished(db: Database) {
       return [`${date}:${projectId}`, { projectId, reason }];
     }),
   );
-}
-
-async function withContents(db: Database, rows: ReportRow[]): Promise<Report[]> {
-  if (rows.length === 0) return [];
-  const { visible } = await loadProjects(db);
-  const items = await db
-    .select({
-      id: workItems.id,
-      title: workItems.title,
-      result: workItems.result,
-      star: workItems.star,
-      date: workItems.lastDate,
-      projectId: workItems.projectId,
-    })
-    .from(workItems)
-    .innerJoin(projects, eq(projects.id, workItems.projectId))
-    .where(isListed)
-    .orderBy(...newestFirst);
-  return rows.map(({ createdAt, ...report }) => {
-    const end = periodEnd(report.period, report.periodStart);
-    const inside = items.filter((i) => i.date >= report.periodStart && i.date <= end);
-    return {
-      ...report,
-      periodEnd: end,
-      createdAt: createdAt.toISOString(),
-      items: inside.length,
-      projects: countProjects(inside, visible),
-      highlights: inside
-        .filter((i) => i.star)
-        .map(({ id, title, result, projectId }) => ({ id, title, result, project: visible.get(projectId)! })),
-    };
-  });
-}
-
-function periodEnd(period: ReportPeriod, start: string): string {
-  const [year, month, day] = start.split('-').map(Number) as [number, number, number];
-  if (period === 'week') return localDate(new Date(year, month - 1, day + 6));
-  return localDate(period === 'month' ? new Date(year, month, 0) : new Date(year, 11, 31));
-}
-
-function reportTitle(period: ReportPeriod, start: string): string {
-  const { start: date } = dayWindow(start);
-  const month = date.toLocaleDateString('en', { month: 'long' });
-  if (period === 'year') return `${date.getFullYear()} report`;
-  if (period === 'month') return `${month} ${date.getFullYear()} report`;
-  return `Week of ${date.getDate()} ${month} ${date.getFullYear()} report`;
 }
 
 /** 0 for the week with the first day of the month. Weeks start on Sunday. */

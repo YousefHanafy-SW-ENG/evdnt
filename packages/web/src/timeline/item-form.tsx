@@ -1,17 +1,8 @@
 import type { ItemPatch, ItemType, WorkItem } from '@evdnt/server/types';
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
-import { useBlocker } from 'react-router';
+import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { Field, INPUT } from '@/components/field';
+import { LeaveGuard } from '@/components/leave-guard';
 import { Button } from '@/components/ui/button';
 import { useEditItem } from '@/lib/queries';
 import { PanelActions, PanelBody } from './panel-layout';
@@ -92,15 +83,6 @@ export function ItemForm({ item, top, onDone }: ItemFormProps) {
   const set = (name: keyof FormValues) => (event: { target: { value: string } }) =>
     setValues((old) => ({ ...old, [name]: event.target.value }));
 
-  // Two ways to lose changes: another address inside the app, and leaving or reloading the page.
-  const blocker = useBlocker(isChanged);
-  useEffect(() => {
-    if (!isChanged) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    addEventListener('beforeunload', warn);
-    return () => removeEventListener('beforeunload', warn);
-  }, [isChanged]);
-
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (isTitleEmpty || edit.isPending) return;
@@ -115,15 +97,6 @@ export function ItemForm({ item, top, onDone }: ItemFormProps) {
     } catch (error) {
       toast.error(`Not saved. ${(error as Error).message}`);
     }
-  };
-
-  const discard = () => {
-    onDone();
-    blocker.proceed?.();
-  };
-  const keepEditing = () => {
-    setIsAsking(false);
-    blocker.reset?.();
   };
 
   return (
@@ -182,23 +155,13 @@ export function ItemForm({ item, top, onDone }: ItemFormProps) {
         <Button onClick={() => (isChanged ? setIsAsking(true) : onDone())}>Cancel</Button>
       </PanelActions>
 
-      <AlertDialog
-        open={isAsking || blocker.state === 'blocked'}
-        onOpenChange={(isOpen) => !isOpen && keepEditing()}
-      >
-        <AlertDialogContent>
-          <AlertDialogTitle>Leave without saving?</AlertDialogTitle>
-          <AlertDialogDescription>Your changes to this entry will be lost.</AlertDialogDescription>
-          <AlertDialogFooter>
-            <AlertDialogCancel asChild>
-              <Button variant="default">Keep editing</Button>
-            </AlertDialogCancel>
-            <AlertDialogAction asChild>
-              <Button onClick={discard}>Discard changes</Button>
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <LeaveGuard
+        isChanged={isChanged}
+        isAsking={isAsking}
+        text="Your changes to this entry will be lost."
+        onKeep={() => setIsAsking(false)}
+        onDiscard={onDone}
+      />
     </form>
   );
 }

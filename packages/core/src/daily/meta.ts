@@ -12,6 +12,8 @@ export const metaKeys = {
   saved: (date: string, projectId: string) => `saved:${date}:${projectId}`,
   /** Why a project day has no up-to-date text yet. */
   unfinished: (date: string, projectId: string) => `unfinished:${date}:${projectId}`,
+  /** The dashboard asked for a report that only the laptop can write, see `reports/request.ts`. */
+  reportRequest: (period: string, start: string) => `report_request:${period}:${start}`,
   /** The text of a work item before the last day that was merged into it. */
   beforeMerge: (projectId: string, itemId: string) => `before_merge:${projectId}:${itemId}`,
 };

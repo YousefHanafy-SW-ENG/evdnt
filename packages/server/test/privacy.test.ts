@@ -28,7 +28,7 @@ const login = (app: FastifyInstance, password: string, over: { ip?: string; head
     payload: { password },
   });
 const cookieOf = (reply: Awaited<ReturnType<typeof login>>) => `evdnt_session=${reply.cookies[0]!.value}`;
-const status = async (app: FastifyInstance, url: string, headers: object = {}, method: 'GET' | 'PATCH' = 'GET') =>
+const status = async (app: FastifyInstance, url: string, headers: object = {}, method: 'GET' | 'PATCH' | 'POST' | 'POST' = 'GET') =>
   (await app.inject({ method, url, headers: { host: 'localhost:4000', ...headers }, ...(method === 'PATCH' && { payload: { star: true } }) })).statusCode;
 
 beforeEach(async () => {
@@ -102,6 +102,7 @@ test('every API address except login needs a session', async () => {
     expect(await status(app, url), url).toBe(401);
   }
   expect(await status(app, `/api/items/${itemId}`, {}, 'PATCH')).toBe(401);
+  expect(await status(app, '/api/reports/month/generate', {}, 'POST')).toBe(401);
   for (const url of ['//api/days', '/API/days']) expect(await status(app, url), url).toBe(404);
   const cookie = cookieOf(await login(app, PASSWORD));
   expect(await status(app, '/api/days', { cookie })).toBe(200);

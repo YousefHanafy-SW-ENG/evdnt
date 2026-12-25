@@ -1,4 +1,4 @@
-import { projects, reports, workItems, type Database } from '@evdnt/core';
+import { projects, reports, reportVersion, workItems, type Database } from '@evdnt/core';
 import { eq } from 'drizzle-orm';
 import { notFound } from './errors';
 import type { ItemPatch, ProjectPatch, ReportPatch } from './types';
@@ -19,7 +19,7 @@ export class Editor {
 
   /** Remembers every text field that changed, so that no later run overwrites it. */
   editItem(id: string, patch: ItemPatch): Promise<void> {
-    return this.#write(async (tx) => {
+    return this.write(async (tx) => {
       const [item] = await tx.select().from(workItems).where(eq(workItems.id, id));
       if (!item) throw notFound('This entry');
       const changed = Object.entries(patch).filter(
@@ -38,22 +38,29 @@ export class Editor {
   }
 
   editProject(id: string, patch: ProjectPatch): Promise<void> {
-    return this.#write(async (tx) => {
+    return this.write(async (tx) => {
       const rows = await tx.update(projects).set(patch).where(eq(projects.id, id)).returning();
       if (rows.length === 0) throw notFound('This project');
     });
   }
 
-  editReport(id: string, { bodyMd }: ReportPatch): Promise<void> {
-    return this.#write(async (tx) => {
+  editReport(id: string, patch: ReportPatch): Promise<void> {
+    return this.write(async (tx) => {
       const [report] = await tx.select().from(reports).where(eq(reports.id, id));
       if (!report) throw notFound('This report');
-      if (report.bodyMd === bodyMd) return;
-      await tx.update(reports).set({ bodyMd, edited: true }).where(eq(reports.id, id));
+      const { highlights: changes = [], ...texts } = patch;
+      const highlights = report.highlights
+        .map((old) => ({ ...old, text: changes.find((c) => c.itemId === old.itemId)?.text ?? old.text }))
+        .filter((highlight) => highlight.text !== '');
+      const { headline, learned, next } = { ...report, ...texts };
+      const edited = { headline, highlights, learned, next };
+      if (reportVersion(edited) === reportVersion(report)) return;
+      await tx.update(reports).set({ ...edited, edited: true }).where(eq(reports.id, id));
     });
   }
 
-  #write(change: (tx: Transaction) => Promise<void>): Promise<void> {
+  /** Runs one change after the ones before it. */
+  write<T>(change: (tx: Transaction) => Promise<T>): Promise<T> {
     const result = this.#last.then(() => this.#db.transaction(change));
     this.#last = result.catch(() => {});
     return result;

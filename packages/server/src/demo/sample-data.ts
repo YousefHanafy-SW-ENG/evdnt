@@ -2,6 +2,7 @@ import {
   commits,
   dayWindow,
   days,
+  loadPeriodWork,
   metaKeys,
   meta,
   projects,
@@ -298,22 +299,19 @@ const SUMMARIES: Record<string, Record<string, string>> = {
   '2026-12-20': { f: 'Live tracking works end to end.', b: '', e: '' },
 };
 
-const REPORT = `# A month of making things reliable: safer payments, live tracking, and a working evdnt.
+const LAST_RUN = new Date(2026, 11, 22, 18, 42);
 
-## Highlights
-
-- **Session capture for Claude Code.** evdnt can read a real day of work and turn it into a clean log.
-- **Live driver location over WebSocket.** Customers now see the driver move without refreshing.
-- **Duplicate orders on double tap.** Buyers can no longer be charged twice, on any app version.
-
-## What you learned
-
-Making a handler safe to run twice came up in three separate pieces of work. You also used SQLite and Drizzle for the first time.
-
-## Next month
-
-You have five starred stories, but none about leading people. If you review code or guide someone in January, log it.
-`;
+const REPORT = {
+  headline: 'A month of making things reliable: safer payments, live tracking, and a working evdnt.',
+  highlights: [
+    ['Session capture for Claude Code', 'evdnt can read a real day of work and turn it into a clean log.'],
+    ['Live driver location over WebSocket', 'Customers now see the driver move without refreshing.'],
+    ['Duplicate orders on double tap', 'Buyers can no longer be charged twice, on any app version.'],
+  ],
+  learned:
+    'Making a handler safe to run twice came up again and again. I also used SQLite and Drizzle for the first time.',
+  next: 'My best stories are all about code, and none is about leading people. If I review code or guide someone in January, I should write it down.',
+};
 
 function parseShort(): SampleItem[] {
   return SHORT.trim()
@@ -381,8 +379,20 @@ export async function addSampleData(db: Database): Promise<void> {
       }
     }
 
-    await tx.insert(reports).values({ period: 'month', periodStart: '2026-12-01', bodyMd: REPORT });
-    const lastRun = new Date(2026, 11, 22, 18, 42).toISOString();
-    await tx.insert(meta).values({ key: metaKeys.lastRun('demo', 'demo'), value: lastRun });
+    await tx.insert(meta).values({ key: metaKeys.lastRun('demo', 'demo'), value: LAST_RUN.toISOString() });
+  });
+
+  const work = await loadPeriodWork(db, { period: 'month', start: '2026-12-01' });
+  const highlights = REPORT.highlights.map(([title = '', text = '']) => {
+    const { item } = work.items.find((entry) => entry.item.title === title)!;
+    return { itemId: item.id, projectId: item.projectId, title, text };
+  });
+  await db.insert(reports).values({
+    ...REPORT,
+    highlights,
+    period: 'month',
+    periodStart: '2026-12-01',
+    sourceHash: work.hash,
+    createdAt: LAST_RUN,
   });
 }

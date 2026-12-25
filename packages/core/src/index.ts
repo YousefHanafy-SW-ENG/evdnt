@@ -10,3 +10,4 @@ export * from './doctor';
 export * from './first-run';
 export { evdntHome, shortenHome } from './home';
 export * from './daily/index';
+export * from './reports/index';

@@ -19,7 +19,7 @@ export function FilterLinks({ label, options, selected, to }: FilterLinksProps) 
   return (
     <nav
       aria-label={label}
-      className="mt-6 inline-flex max-w-full flex-wrap gap-0.5 rounded-xl bg-accent p-[3px] shadow-none phone:flex phone:flex-nowrap phone:overflow-x-auto"
+      className="inline-flex max-w-full flex-wrap gap-0.5 rounded-xl bg-accent p-[3px] shadow-none phone:flex phone:flex-nowrap phone:overflow-x-auto"
     >
       {options.map(({ id, name }) => (
         <Link

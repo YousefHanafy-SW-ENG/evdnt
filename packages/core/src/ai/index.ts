@@ -10,4 +10,5 @@ export {
   type ProjectDay,
 } from './day';
 export * from './merge';
+export * from './report';
 export * from './types';

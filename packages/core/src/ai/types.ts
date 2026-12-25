@@ -32,6 +32,8 @@ export interface AiProvider {
   check(): Promise<AiStatus>;
   /** `input` is data, already redacted. Never throws for a failure of the AI itself. */
   summarize<T>(prompt: Prompt<T>, input: string): Promise<SummaryResult<T>>;
+  /** Ends the calls that are still busy, for when evdnt itself stops. */
+  stop?(): void;
 }
 
 /** The AI could not answer at all. The message is shown to the user. */

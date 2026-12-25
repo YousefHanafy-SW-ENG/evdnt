@@ -1,5 +1,7 @@
+import { REPORT_PERIODS, type ReportPeriod } from '@evdnt/core';
 import { Argument, Command, InvalidArgumentError, Option } from 'commander';
 import pkg from '../package.json';
+import { reportCommand } from './report';
 import { addEmailCommand, addFolderCommand, doctorCommand } from './setup';
 import { runEvdnt } from './run';
 
@@ -35,7 +37,7 @@ export function createProgram({ showExtras = false } = {}): Command {
           ? [program, ...program.commands.filter((c) => showExtras || mainCommands.includes(c))]
           : [],
       subcommandTerm: (cmd) => {
-        const args = cmd.registeredArguments.map((arg) => ` <${arg.name()}>`).join('');
+        const args = cmd.registeredArguments.map((arg) => (arg.required ? ` <${arg.name()}>` : ` [${arg.name()}]`)).join('');
         return cmd === program ? 'evdnt' : `evdnt ${cmd.name()}${args}`;
       },
     })
@@ -76,8 +78,9 @@ export function createProgram({ showExtras = false } = {}): Command {
   program
     .command('report')
     .description('Print a week, month or year report as markdown')
-    .addArgument(new Argument('<period>', 'report period').choices(['week', 'month', 'year']))
-    .action(stub('evdnt report', 11));
+    .addArgument(new Argument('<period>', 'report period').choices(REPORT_PERIODS))
+    .argument('[date]', 'any day in an older period, such as 2026-11-30')
+    .action((period: ReportPeriod, date?: string) => reportCommand(period, date));
   program
     .command('export')
     .description('Export all data as JSON')

@@ -53,6 +53,12 @@ function toResults(reply: SearchReply | undefined): Result[] {
       kind: project.name,
       to: `/?month=${date.slice(0, 7)}&item=${id}`,
     })),
+    ...(reply?.reports ?? []).map(({ id, title, period, periodStart }) => ({
+      id,
+      title,
+      kind: 'Report',
+      to: `/reports?period=${period}&date=${periodStart}`,
+    })),
   ];
 }
 

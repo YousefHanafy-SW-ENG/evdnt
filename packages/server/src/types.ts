@@ -137,30 +137,69 @@ export interface ProjectPatch {
 
 export type ReportPeriod = 'week' | 'month' | 'year';
 
+export interface ReportHighlight {
+  itemId: string;
+  project: ProjectRef;
+  title: string;
+  text: string;
+  /** The last day of the entry, to open it on the Timeline. Null when the entry is gone. */
+  date: string | null;
+}
+
 export interface Report {
   id: string;
-  period: ReportPeriod;
-  periodStart: string;
-  /** The last day of the period, included. */
-  periodEnd: string;
-  bodyMd: string;
+  headline: string;
+  highlights: ReportHighlight[];
+  /** Can be empty, like `next`. */
+  learned: string;
+  /** A suggestion for the next period. */
+  next: string;
   edited: boolean;
+  /** When the text was written. */
   createdAt: string;
-  /** Entries in the period, counted now. */
+  /** The whole report, to copy. */
+  markdown: string;
+}
+
+/**
+ * `GET /api/reports?period=&date=`: the period that has this day in it. Without `date`, the current
+ * period, or the last one with work if there is none yet. All numbers are counted now.
+ */
+export interface ReportReply {
+  period: ReportPeriod;
+  /** The first day. Weeks start on Sunday. */
+  start: string;
+  /** `December 2026`, `2026` or `Week of 20 December 2026` */
+  name: string;
+  /** `1 to 22 December`. The current period ends at its last day with work. */
+  range: string;
+  isCurrent: boolean;
+  /** First days of the nearest periods with work, or null. */
+  previous: string | null;
+  after: string | null;
   items: number;
   projects: { project: ProjectRef; items: number }[];
-  /** The star stories of the period, newest first. */
-  highlights: { id: string; title: string; result: string; project: ProjectRef }[];
+  report: Report | null;
+  /** Work was added or changed after the report was written. */
+  isOutdated: boolean;
+  /** `requested`: this server has no AI, so the next `evdnt` on the laptop writes it. */
+  writing: { state: 'idle' | 'running' | 'requested' } | { state: 'failed'; reason: string };
 }
 
-/** `GET /api/reports?period=`, newest first. */
-export interface ReportsReply {
-  reports: Report[];
+/** `POST /api/reports/:period/generate`. Replies at once with a `ReportReply`; ask again until it is ready. */
+export interface GenerateRequest {
+  /** Any day in the period. */
+  date: string;
+  /** Needed when the report was edited by hand. Without it, the reply is an `edited` error. */
+  replaceEdits?: boolean;
 }
 
-/** `PATCH /api/reports/:id` */
+/** `PATCH /api/reports/:id`. A highlight with an empty text is removed; one that is not named stays. */
 export interface ReportPatch {
-  bodyMd: string;
+  headline?: string;
+  highlights?: { itemId: string; text: string }[];
+  learned?: string;
+  next?: string;
 }
 
 /** `GET /api/stats` */
@@ -209,6 +248,8 @@ export type ErrorCode =
   | 'forbidden'
   | 'not_found'
   | 'busy'
+  /** The report has edits, and replacing them was not confirmed. */
+  | 'edited'
   | 'internal';
 
 /** Every reply that is not 2xx. The message is a full sentence for the user. */

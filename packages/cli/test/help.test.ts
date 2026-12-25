@@ -21,7 +21,7 @@ test('--help --all adds the extras', () => {
     'evdnt doctor',
     'evdnt folder <path> <label>',
     'evdnt email <address>',
-    'evdnt report <period>',
+    'evdnt report <period> [date]',
     'evdnt export',
     'evdnt import <file>',
   ]);

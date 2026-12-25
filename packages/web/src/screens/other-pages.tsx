@@ -3,14 +3,6 @@ import { PageHeader } from '@/components/page-header';
 import { Button } from '@/components/ui/button';
 import { usePageTitle } from '@/lib/use-page-title';
 
-/** Stands in for a screen that a later step of docs/plan.md builds. */
-export function NotBuiltPage({ title }: { title: string }) {
-  usePageTitle(title);
-  return (
-    <PageHeader title={title}>This screen is not built yet.</PageHeader>
-  );
-}
-
 export function NotFoundPage() {
   usePageTitle('Page not found');
   return (
