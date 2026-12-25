@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { and, asc, eq, gte, lt, lte, ne } from 'drizzle-orm';
+import type { Reader } from '../daily/meta';
 import type { Database } from '../db/client';
 import { days, projects, workItems } from '../db/schema';
 import { periodEnd, type ReportTarget } from './periods';
@@ -15,7 +16,7 @@ export interface PeriodWork {
   hash: string;
 }
 
-export async function loadPeriodWork(db: Database, target: ReportTarget): Promise<PeriodWork> {
+export async function loadPeriodWork(db: Reader, target: ReportTarget): Promise<PeriodWork> {
   const { start } = target;
   const end = periodEnd(target);
   const rows = await db

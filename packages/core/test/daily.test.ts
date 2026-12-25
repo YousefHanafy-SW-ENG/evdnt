@@ -232,6 +232,33 @@ describe('entries the user touched', () => {
     }
   });
 
+  test('new work is never added to a hidden entry', async () => {
+    home.prompt('a', 'shop', '2026-03-10 10:00', 'morning');
+    await run();
+    await change('Cart', { hidden: true });
+    const [hidden] = await all.items();
+    ai.onMerge = () => [{ existing: 1, new: [1], combined: item('Swallowed') }];
+    home.prompt('a', 'shop', '2026-03-10 15:00', 'afternoon');
+    ai.onDay = () => [item('New')];
+    await run();
+    expect(await all.items()).toMatchObject([hidden, { title: 'New', hidden: false }]);
+  });
+
+  test('an entry hidden after a merge gets its own text back, and the new work is shown', async () => {
+    home.prompt('a', 'shop', '2026-03-09 10:00', 'day one');
+    home.prompt('a', 'shop', '2026-03-10 10:00', 'day two');
+    ai.onMerge = () => [{ existing: 1, new: [1], combined: item('Both days') }];
+    await run();
+    await change('Both days', { hidden: true });
+    home.prompt('a', 'shop', '2026-03-10 15:00', 'more');
+    ai.onDay = () => [item('New')];
+    await run();
+    expect(await all.items()).toMatchObject([
+      { title: 'Cart', hidden: true, lastDate: '2026-03-09' },
+      { title: 'New', hidden: false },
+    ]);
+  });
+
   test('a star set while the AI is writing is respected', async () => {
     home.prompt('a', 'shop', '2026-03-10 10:00', 'morning');
     await run();

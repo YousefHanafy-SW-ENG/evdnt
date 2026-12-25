@@ -27,11 +27,20 @@ export interface RepoCommits {
   warning?: string;
 }
 
+export interface Repo {
+  /** See `RepoCommits.repoKey`. */
+  key: string;
+  /** The repo's own folder. All its worktrees share it, but another copy has another one. */
+  root: string;
+}
+
+export const findRepoKey = async (folder: string) => (await findRepo(folder))?.key;
+
 /**
- * The key of the repo a folder is in. Returns undefined if the folder is missing or not in a git
+ * The repo a folder is in. Returns undefined if the folder is missing or not in a git
  * repo; throws a GitError if git itself does not work.
  */
-export async function findRepoKey(folder: string): Promise<string | undefined> {
+export async function findRepo(folder: string): Promise<Repo | undefined> {
   const isFolder = await stat(folder).then(
     (s) => s.isDirectory(),
     () => false,
@@ -47,7 +56,8 @@ export async function findRepoKey(folder: string): Promise<string | undefined> {
     throw error;
   }
 
-  return (await remoteKey(folder)) ?? (await folderKey(resolve(folder, gitDir)));
+  const root = await folderKey(resolve(folder, gitDir));
+  return { key: (await remoteKey(folder)) ?? root, root };
 }
 
 /**
@@ -76,6 +86,24 @@ export async function readCommits(
     if (!(error instanceof GitError)) throw error;
     return { repoKey, commits: [], warning: error.message };
   }
+}
+
+/** Every commit in a folder's repo since then, by anyone and also only on the remote. Not redacted. */
+export async function readHistory(
+  folder: string,
+  since: Date,
+): Promise<Pick<Commit, 'sha' | 'committedAt' | 'message'>[]> {
+  const head = await optional(folder, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+  const output = await git(folder, [
+    ...['log', '--all', ...(head ? ['HEAD'] : []), '--no-show-signature', '--no-color', '--encoding=UTF-8'],
+    ...[`--since=${since.toISOString()}`, '--format=%x00%H%x00%at%x00%B', '--'],
+  ]);
+  const fields = output.split('\0').slice(1);
+  return Array.from({ length: fields.length / 3 }, (_, i) => ({
+    sha: fields[i * 3]!,
+    committedAt: new Date(Number(fields[i * 3 + 1]) * 1000),
+    message: fields[i * 3 + 2]!.trim(),
+  }));
 }
 
 /** Git's `user.email` in a folder, or an empty string. */

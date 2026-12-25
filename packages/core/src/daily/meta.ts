@@ -3,7 +3,7 @@ import type { Database } from '../db/client';
 import { meta } from '../db/schema';
 
 export type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
-type Reader = Database | Transaction;
+export type Reader = Database | Transaction;
 
 export const metaKeys = {
   /** When the last complete run on this laptop started, for one session folder. */
@@ -12,6 +12,10 @@ export const metaKeys = {
   saved: (date: string, projectId: string) => `saved:${date}:${projectId}`,
   /** Why a project day has no up-to-date text yet. */
   unfinished: (date: string, projectId: string) => `unfinished:${date}:${projectId}`,
+  /** Which project a repo's folder belongs to, and the address the repo had there, as JSON. */
+  repoFolder: (root: string) => `repo_folder:${root}`,
+  /** The project that had this address before. */
+  oldAddress: (repoKey: string) => `old_address:${repoKey}`,
   /** The text of a work item before the last day that was merged into it. */
   beforeMerge: (projectId: string, itemId: string) => `before_merge:${projectId}:${itemId}`,
 };

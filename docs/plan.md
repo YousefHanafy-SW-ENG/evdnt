@@ -48,7 +48,8 @@ Rules for days:
 - **A day follows the laptop’s local time zone,** from midnight to midnight.
 - **A failed day is retried.** If the AI fails, replies twice with bad JSON, or hits a usage limit, evdnt saves the stats, marks that project day as unfinished in `meta`, says why in one line, and writes the text on the next run. The other days are still saved. Text from an earlier run stays until the new text is ready. After a usage limit or a missing sign-in, the run makes no more AI calls.
 - **Never half a day.** A project day is saved completely or not at all, also after Ctrl+C.
-- **A redone day replaces its entries,** except the ones you starred, edited, hid or used in an interview, and the ones that later days continued. Those stay and can be updated by the merge, but never in a field listed in `edited_fields`.
+- **A redone day replaces its entries,** except the ones you starred, edited, hid or used in an interview, and the ones that later days continued. Those stay and can be updated by the merge, but never in a field listed in `edited_fields`. A hidden entry is never merged with new work, which would be hidden too.
+- **A session that moves to another project** takes its text along, but entries you starred, edited, hid or used in an interview stay exactly as they are.
 - **A redone day does not merge twice.** Before a merge, evdnt keeps the older entry’s text in `meta`, and starts from it when the same day is summarized again.
 - **One run at a time.** A second `evdnt` on the same laptop stops with a clear message.
 - **Skipped sources are read again.** If a session file or repo could not be read, `last_run_at` does not move.
@@ -88,6 +89,7 @@ Both lists are optional, and step 6 reads them if the file exists. Without `sour
 Rules:
 
 - **One project everywhere.** Projects match by git remote, so the same repo is one project on any account. Folders without a remote match by path.
+- **A new address is not a new project.** When a folder gets its first remote, or its address changes, its project stays and gets the new address, if the folder still has a commit that was saved for that project. A folder that now holds another repo is a new project. Two projects that turn out to be one repo are joined: the older one gets everything, and a commit that both have is kept once.
 - **One work item.** Work on the same feature from two accounts merges into one entry.
 - **No duplicates.** A session is saved once per tool and session id, even if two folders share history through a symlink.
 - **Separate progress.** Each folder keeps its own last run time, so a new folder never skips sessions.
@@ -134,7 +136,7 @@ Seven tables, one Drizzle schema for one local SQLite file. Ids are UUIDv7 strin
 | `days` | id, date, project\_id, summary\_md, created\_at | One row per date and project; the Timeline joins them |
 | `work_items` | id, project\_id, day\_id, title, type, problem, what\_i\_did, result, interview\_story, interview\_question, resume\_bullet, tech (JSON), skills (JSON), star, used\_in\_interview, hidden, edited\_fields (JSON), first\_date, last\_date, updated\_at | The career layer; multi-day work updates `last_date`; fields you edited by hand are listed in edited\_fields and never overwritten |
 | `reports` | id, period (week, month, year), period\_start, headline, highlights, learned, next, source\_hash, edited, settled, created\_at | The markdown is made from the parts. `source_hash` shows whether there is new work; `edited` stops regeneration overwriting your changes; `settled` means that the period is over and its last version is written |
-| `meta` | key, value | `last_run_at` per laptop and session folder; for each project day, a hash of the saved work and an `unfinished` mark; the text of an entry before its last merge |
+| `meta` | key, value | `last_run_at` per laptop and session folder; the project of each repo folder, and the older addresses of a project; for each project day, a hash of the saved work and an `unfinished` mark; the text of an entry before its last merge |
 
 Rule: `sessions` and `commits` are never edited by hand. If you continue an old session, evdnt captures it again and refreshes that day. `days`, `work_items` and `reports` are editable in the dashboard.
 

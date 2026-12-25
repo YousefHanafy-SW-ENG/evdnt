@@ -26,6 +26,8 @@ export interface DayInput {
    * transcripts that are gone. */
   sessions: { key: string; startedAt: Date; text: string }[];
   commits: { committedAt: Date; message: string }[];
+  /** A session of this day went to another project. */
+  hasLost: boolean;
   hash: string;
   /** The hash this day was last finished with. */
   savedHash: string | undefined;
@@ -50,7 +52,7 @@ export async function findChangedDays(
   visible: Map<string, Project>,
 ): Promise<DayInput[]> {
   const { start, end } = dayWindow(date);
-  const groups = new Map<string, Omit<DayInput, 'hash' | 'savedHash'>>();
+  const groups = new Map<string, Omit<DayInput, 'hasLost' | 'hash' | 'savedHash'>>();
   const group = (projectId: string) => {
     const project = visible.get(projectId);
     if (!project) return undefined;
@@ -133,9 +135,11 @@ export async function findChangedDays(
     const hash = hashOf(input);
     const savedHash = await getMeta(db, metaKeys.saved(date, projectId));
     const isUnfinished = (await getMeta(db, metaKeys.unfinished(date, projectId))) !== undefined;
-    if (hash !== savedHash || isUnfinished) changed.push({ ...input, hash, savedHash });
+    if (hash !== savedHash || isUnfinished) {
+      changed.push({ ...input, hasLost: losing.has(projectId), hash, savedHash });
+    }
   }
-  const order = (input: DayInput) => (losing.has(input.project.id) ? 0 : 1);
+  const order = (input: DayInput) => (input.hasLost ? 0 : 1);
   return changed.sort((a, b) => order(a) - order(b));
 }
 

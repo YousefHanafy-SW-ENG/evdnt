@@ -7,6 +7,7 @@ import {
   datesBetween,
   dayWindow,
   localDate,
+  type CapturedSession,
 } from '../capture/index';
 import { protectConfig, readConfig, type Config } from '../config';
 import { openDatabase, type Database } from '../db/client';
@@ -132,13 +133,22 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
   for (const { startedAt: from, endedAt: to } of whole.projects.flatMap((p) => p.sessions)) {
     datesBetween(from, to).filter(isWanted).forEach((date) => activeDates.add(date));
   }
-  const finder = new ProjectFinder(db, warnUnread);
-  const sessionsByDate = new Map<string, SessionOfDay[]>();
+  const finder = new ProjectFinder(db, warnUnread, ({ name }) =>
+    warn(`${name} was listed as two projects. They are the same repo, so evdnt joined them.`),
+  );
+  const capturesByDate = new Map<string, CapturedSession[]>();
   for (const date of activeDates) {
     const capture = await captureSessions([claudeCode], dayWindow(date));
     for (const path of capture.unreadable) warnUnread(`Skipped, could not read: ${path}`);
+    const list = capture.projects.flatMap((p) => p.sessions);
+    // All of them first, because each one can join two projects.
+    for (const session of list) await finder.find(session);
+    capturesByDate.set(date, list);
+  }
+  const sessionsByDate = new Map<string, SessionOfDay[]>();
+  for (const [date, captured] of capturesByDate) {
     const list: SessionOfDay[] = [];
-    for (const session of capture.projects.flatMap((p) => p.sessions)) {
+    for (const session of captured) {
       const project = await finder.find(session);
       const text = project.hidden ? '' : redact(session.extract.text).text;
       list.push({ project, session, text });
@@ -254,8 +264,10 @@ async function writeText(
   const { items } = summary.data;
 
   const { kept } = await itemsBeforeDay(db, project.id, date);
+  // New work that is added to a hidden entry would be hidden too, and nobody would notice.
   const recent = kept.filter(
     (item) =>
+      !item.hidden &&
       item.lastDate >= addDays(date, -MERGE_DAYS) && item.firstDate <= addDays(date, MERGE_DAYS),
   );
   if (items.length === 0 || recent.length === 0) return { text: { ...summary.data, matches: [] } };

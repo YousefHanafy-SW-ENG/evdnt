@@ -3,7 +3,7 @@ import type { ItemText } from '../ai/index';
 import type { Database } from '../db/client';
 import { commits, days, sessions, workItems } from '../db/schema';
 import type { DayInput } from './inputs';
-import { itemsBeforeDay, toColumns, toText, uneditedColumns, type Snapshot } from './items';
+import { isTouched, itemsBeforeDay, toColumns, toText, uneditedColumns, type Snapshot } from './items';
 import { deleteMeta, getMeta, metaKeys, setMeta, type Transaction } from './meta';
 import { parseParts } from './session-parts';
 
@@ -107,6 +107,11 @@ async function saveText(tx: Transaction, input: DayInput, text: DayText): Promis
     const match = text.matches.find((m) => m.itemId === item.id);
     if (!match && !rewound.has(item.id)) continue;
     const snapshotKey = metaKeys.beforeMerge(project.id, item.id);
+    if (!match && input.hasLost && isTouched(item)) {
+      // Its work moved to another project, but the entry is the user's, so it stays as it is.
+      await deleteMeta(tx, snapshotKey);
+      continue;
+    }
     if (!match) {
       const { firstDate, lastDate } = item;
       const columns = { ...uneditedColumns(item, toText(item)), firstDate, lastDate };

@@ -62,6 +62,10 @@ export interface ItemsBeforeDay {
   rewound: Set<string>;
 }
 
+/** The user did something with it, so it is never replaced. */
+export const isTouched = (item: WorkItem) =>
+  item.star || item.usedInInterview || item.hidden || item.editedFields.length > 0;
+
 /** The project's work items as if the given day had not been summarized yet. */
 export async function itemsBeforeDay(
   db: Database | Transaction,
@@ -85,11 +89,9 @@ export async function itemsBeforeDay(
       item = { ...row, ...uneditedColumns(row, text), firstDate, lastDate };
       result.rewound.add(row.id);
     }
-    const isTouched =
-      item.star || item.usedInInterview || item.hidden || item.editedFields.length > 0;
     const isOfThisDay =
       item.dayId === day?.id && item.firstDate === date && item.lastDate === date;
-    (isOfThisDay && !isTouched ? result.replaced : result.kept).push(item);
+    (isOfThisDay && !isTouched(item) ? result.replaced : result.kept).push(item);
   }
   return result;
 }
