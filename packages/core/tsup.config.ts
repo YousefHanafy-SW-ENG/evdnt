@@ -1,3 +1,4 @@
+import { cp } from 'node:fs/promises';
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
@@ -6,4 +7,5 @@ export default defineConfig({
   target: 'node22',
   dts: true,
   clean: true,
+  onSuccess: () => cp('src/db/migrations', 'dist/migrations', { recursive: true }),
 });

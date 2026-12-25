@@ -18,6 +18,10 @@
     "typecheck": "tsc"
   },
   "dependencies": {
+    "@libsql/client": "^0.18.0",
     "commander": "^15.1.0"
+  },
+  "devDependencies": {
+    "@evdnt/core": "workspace:*"
   }
 }

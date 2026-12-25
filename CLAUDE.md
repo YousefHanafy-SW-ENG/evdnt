@@ -45,6 +45,7 @@ pnpm test                  # all tests, once
 pnpm test packages/cli     # one package
 pnpm test:watch
 pnpm evdnt --help          # runs the built CLI, so run pnpm build first
+pnpm --filter @evdnt/core db:generate --name <change>  # after editing src/db/schema.ts; never edit a released migration
 ```
 
 Tests use Vitest and live in `packages/*/test` or next to the source as `*.test.ts`. Fixture transcripts are in `packages/core/test/fixtures`.
