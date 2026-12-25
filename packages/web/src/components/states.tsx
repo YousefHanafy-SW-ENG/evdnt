@@ -26,6 +26,16 @@ export function ErrorState({ title, error, onRetry }: { title: string; error: Er
   );
 }
 
+/** Reading again failed, but there is something older to show. */
+export function StaleNote({ error }: { error: Error | null }) {
+  if (!error) return null;
+  return (
+    <p role="alert" className="mt-4 text-[15px] text-destructive">
+      This may be out of date. {error.message}
+    </p>
+  );
+}
+
 /** A grey shape in the place of something that is still loading. */
 export function Skeleton({ className }: { className?: string }) {
   return <div aria-hidden className={cn('animate-pulse rounded-lg bg-muted', className)} />;

@@ -84,7 +84,7 @@ test('an empty log gives empty replies', async () => {
   expect(await get('/items')).toEqual({ items: [] });
   expect(await get('/projects')).toEqual({ month: null, projects: [] });
   expect(await get('/reports')).toEqual({ reports: [] });
-  expect(await get('/stats')).toMatchObject({ totals: { items: 0, firstDate: null }, busiestWeekday: null });
+  expect(await get('/stats')).toMatchObject({ totals: { items: 0, firstDate: null }, busiestWeekdays: [] });
   expect(await get('/status')).toEqual({ lastRunAt: null, unfinishedDays: 0 });
 });
 
@@ -168,7 +168,19 @@ test('stats count every entry once per name', async () => {
   expect(body.byType).toEqual([{ name: 'Feature', items: 2 }, { name: 'Bug fix', items: 1 }]);
   expect(body.byTech).toEqual([{ name: 'Node.js', items: 3 }, { name: 'React', items: 1 }]);
   expect(body.byProject.map((p: { items: number }) => p.items)).toEqual([2, 1]);
-  expect(body.busiestWeekday).toBe(3);
+  // Nine days are too few to speak of a busiest weekday.
+  expect(body.busiestWeekdays).toEqual([]);
+});
+
+test('the busiest weekday needs two weeks of work, and can be shared', async () => {
+  const { db } = database;
+  // 30 November to 13 December is 14 days. Wednesday has two entries.
+  const late = await addProject(db, 'late', [{ title: 'A', lastDate: '2026-12-13' }]);
+  expect((await get('/stats')).busiestWeekdays).toEqual([3]);
+  await addProject(db, 'more', [{ title: 'B', lastDate: '2026-12-06' }]);
+  expect((await get('/stats')).busiestWeekdays).toEqual([0, 3]);
+  await call('PATCH', `/projects/${late.id}`, { hidden: true });
+  expect((await get('/stats')).busiestWeekdays).toEqual([]);
 });
 
 test('search finds entries, projects, reports and screens', async () => {

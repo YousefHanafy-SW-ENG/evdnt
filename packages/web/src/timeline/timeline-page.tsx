@@ -2,12 +2,13 @@ import type { WorkItem } from '@evdnt/server/types';
 import { Dialog } from 'radix-ui';
 import { useRef, type KeyboardEvent } from 'react';
 import { Link } from 'react-router';
-import { EmptyState, ErrorState, Skeleton } from '@/components/states';
+import { EmptyState, ErrorState, Skeleton, StaleNote } from '@/components/states';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api';
 import { monthTitle } from '@/lib/dates';
 import { useDays, useItem } from '@/lib/queries';
 import { usePageTitle } from '@/lib/use-page-title';
+import { useReturnFocus } from '@/lib/use-return-focus';
 import { useIsPhone } from '@/lib/use-phone';
 import { cn } from '@/lib/utils';
 import { DayList, rowId } from './day-list';
@@ -66,11 +67,7 @@ export function TimelinePage() {
     <>
       <MonthHeader data={days.data} month={shownMonth} url={url} />
       <ProjectFilter projects={days.data.projects} month={shownMonth} url={url} />
-      {days.isError && (
-        <p role="alert" className="mt-4 text-[15px] text-destructive">
-          This may be out of date. {days.error.message}
-        </p>
-      )}
+      <StaleNote error={days.error} />
       <div
         aria-busy={days.isPlaceholderData}
         className={cn('mt-6 flex items-start gap-8 transition-opacity', days.isPlaceholderData && 'opacity-60')}
@@ -140,11 +137,13 @@ interface PhoneItemProps {
 /** The entry over the whole screen. The dialog keeps the keyboard and screen readers inside it. */
 function PhoneItem({ isOpen, item, error, onRetry, onClose, backName, panelProps }: PhoneItemProps) {
   const back = { name: backName, go: onClose };
+  const focus = useReturnFocus();
   return (
     <Dialog.Root open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
         <Dialog.Content
           aria-describedby={undefined}
+          {...focus}
           // A tap on a message such as “Saved” is not a reason to close the entry.
           onInteractOutside={(event) => event.preventDefault()}
           className="fixed inset-0 z-[15] flex flex-col bg-background outline-none"

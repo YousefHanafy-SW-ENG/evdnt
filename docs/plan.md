@@ -213,7 +213,8 @@ The chosen design is **Modern** on the [evdnt dashboard canvas](https://claude.a
 | Lucide | Icons |
 | Motion | Small transitions, off when the system asks for reduced motion |
 | Sonner | “Copied” and “Saved” messages |
-| Recharts | Bar charts; the daily grid is plain CSS |
+
+The charts on Stats and Projects are plain CSS, without a chart library: they are only bars and a grid, and each has a text version for screen readers.
 
 **Theme:** dark, light or system, switched from the sidebar and remembered in the browser. All colors are CSS variables, so components never hard-code one.
 
@@ -233,7 +234,7 @@ The chosen design is **Modern** on the [evdnt dashboard canvas](https://claude.a
 - **Interview prep:** starred stories, each beside the interview question it answers; filter by skill; mark as used.
 - **Resume bullets:** tick bullets and a CV section builds itself beside the list; filter by project; copy the section.
 - **Reports:** week, month and year rollups; generate, edit, regenerate.
-- **Stats:** active days heatmap, items per project, items by type, top tech.
+- **Stats:** active days heatmap, items per project, items by type, top tech, and the busiest weekday once the log covers two weeks.
 
 **Search** (⌘K) is on every screen and finds work items, projects and screens through `GET /search?q=`.
 

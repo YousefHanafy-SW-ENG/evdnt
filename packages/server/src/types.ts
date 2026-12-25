@@ -168,8 +168,11 @@ export interface StatsReply {
   totals: { items: number; activeDays: number; stars: number; firstDate: string | null };
   /** The heatmap: every active day, oldest first. `items` can be 0. */
   days: { date: string; items: number }[];
-  /** The weekday with the most entries, 0 for Sunday. */
-  busiestWeekday: number | null;
+  /**
+   * The weekdays with the most entries, 0 for Sunday; more than one if they are equal. Empty when
+   * the log covers less than two weeks, because then it says nothing about habits.
+   */
+  busiestWeekdays: number[];
   byProject: { project: ProjectRef; items: number }[];
   byType: { name: string; items: number }[];
   /** The ten most used. */

@@ -157,6 +157,9 @@ export async function getReport(db: Database, id: string): Promise<Report> {
   return report;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MIN_DAYS_FOR_HABITS = 14;
+
 export async function getStats(db: Database): Promise<StatsReply> {
   const { visible } = await loadProjects(db);
   const activity = [...countDays(await loadWork(db))].sort(([a], [b]) => a.localeCompare(b));
@@ -169,6 +172,10 @@ export async function getStats(db: Database): Promise<StatsReply> {
   const weekdays = Array<number>(7).fill(0);
   for (const [date, { items }] of activity) weekdays[dayWindow(date).start.getDay()]! += items;
   const most = Math.max(...weekdays);
+  const [first, last] = [activity[0]?.[0], activity.at(-1)?.[0]];
+  // Rounded, because a change to or from summer time makes one day an hour longer or shorter.
+  const daysCovered =
+    first && last ? Math.round((dayWindow(last).start.getTime() - dayWindow(first).start.getTime()) / DAY_MS) + 1 : 0;
   return {
     totals: {
       items: rows.length,
@@ -177,7 +184,10 @@ export async function getStats(db: Database): Promise<StatsReply> {
       firstDate: activity[0]?.[0] ?? null,
     },
     days: activity.map(([date, { items }]) => ({ date, items })),
-    busiestWeekday: most > 0 ? weekdays.indexOf(most) : null,
+    busiestWeekdays:
+      most > 0 && daysCovered >= MIN_DAYS_FOR_HABITS
+        ? weekdays.flatMap((items, weekday) => (items === most ? [weekday] : []))
+        : [],
     byProject: countProjects(rows, visible),
     byType: countNames(rows.map((r) => [r.type])),
     byTech: countNames(rows.map((r) => r.tech)).slice(0, 10),

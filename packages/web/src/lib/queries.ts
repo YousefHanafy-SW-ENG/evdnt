@@ -1,4 +1,4 @@
-import type { DaysReply, ItemPatch, WorkItem } from '@evdnt/server/types';
+import type { DaysReply, ItemPatch, ItemsReply, ProjectPatch, ProjectsReply, WorkItem } from '@evdnt/server/types';
 import {
   focusManager,
   keepPreviousData,
@@ -7,7 +7,18 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { ApiError, getDays, getItem, getStatus, patchItem } from './api';
+import {
+  ApiError,
+  getDays,
+  getItem,
+  getItems,
+  getProjects,
+  getStats,
+  getStatus,
+  patchItem,
+  patchProject,
+  search,
+} from './api';
 
 /** Everything the server sent is kept here, by key, and read again when it may be old. */
 export function createQueryClient(): QueryClient {
@@ -58,6 +69,50 @@ export const useDays = (filter: { month?: string; project?: string }) =>
 export const useItem = (id: string, enabled: boolean) =>
   useQuery({ queryKey: ['item', id], queryFn: ({ signal }) => getItem(id, signal), enabled });
 
+/** Every listed entry, or only the star stories. */
+export const useItems = (filter: { star?: boolean } = {}) =>
+  useQuery({ queryKey: ['items', filter], queryFn: ({ signal }) => getItems(filter, signal) });
+
+export const useProjects = () =>
+  useQuery({ queryKey: ['projects'], queryFn: ({ signal }) => getProjects(signal) });
+
+export const useStats = () => useQuery({ queryKey: ['stats'], queryFn: ({ signal }) => getStats(signal) });
+
+/** While the next letters are looked up, the last results stay. `isPlaceholderData` tells which it is. */
+export const useSearch = (text: string) =>
+  useQuery({
+    queryKey: ['search', text],
+    queryFn: ({ signal }) => search(text, signal),
+    enabled: text !== '',
+    placeholderData: keepPreviousData,
+  });
+
+/** Changes a project. Turning it on or off changes every screen, so all of them are read again. */
+export function useEditProject() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: ProjectPatch }) => patchProject(id, patch),
+    onSuccess: async (saved, { patch }) => {
+      // A list that is still on its way would show the old state again.
+      await client.cancelQueries({ queryKey: ['projects'] });
+      client.setQueryData<ProjectsReply>(
+        ['projects'],
+        (old) =>
+          old && {
+            ...old,
+            projects: old.projects.map((p) =>
+              // The counts of the reply can be about another month, so they wait for the refresh.
+              p.id === saved.id ? { ...p, name: saved.name, client: saved.client, hidden: saved.hidden } : p,
+            ),
+          },
+      );
+      // Kept answers of other screens would flash the hidden entries once more.
+      if (patch.hidden) for (const key of ['days', 'items', 'stats', 'search']) client.removeQueries({ queryKey: [key] });
+      void client.invalidateQueries();
+    },
+  });
+}
+
 /**
  * Changes an entry. The screen shows the change at once; if saving fails, it goes back to what it
  * was. Afterwards the totals and the block strip are read again.
@@ -67,6 +122,10 @@ export function useEditItem() {
   const show = (id: string, patch: Partial<WorkItem>) => {
     const change = (item: WorkItem) => (item.id === id ? { ...item, ...patch } : item);
     client.setQueriesData<DaysReply>({ queryKey: ['days'] }, (old) => old && changeItems(old, change));
+    client.setQueriesData<ItemsReply>(
+      { queryKey: ['items'] },
+      (old) => old && { items: old.items.map(change).filter((item) => !item.hidden) },
+    );
     client.setQueryData<WorkItem>(['item', id], (old) => old && change(old));
   };
   return useMutation({
@@ -74,12 +133,9 @@ export function useEditItem() {
     mutationFn: ({ id, patch }: { id: string; patch: ItemPatch }) => patchItem(id, patch),
     onMutate: async ({ id, patch }) => {
       // An answer that is still on its way would bring the old value back.
-      await client.cancelQueries({ queryKey: ['days'] });
-      await client.cancelQueries({ queryKey: ['item', id] });
-      const before = [
-        ...client.getQueriesData({ queryKey: ['days'] }),
-        ...client.getQueriesData({ queryKey: ['item', id] }),
-      ];
+      const keys = [['days'], ['items'], ['item', id]];
+      await Promise.all(keys.map((queryKey) => client.cancelQueries({ queryKey })));
+      const before = keys.flatMap((queryKey) => client.getQueriesData({ queryKey }));
       show(id, patch);
       return { before };
     },

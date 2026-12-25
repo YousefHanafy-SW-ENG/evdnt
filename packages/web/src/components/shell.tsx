@@ -7,14 +7,17 @@ import {
   FileText,
   Folder,
   Mic,
+  Search,
   type LucideIcon,
 } from 'lucide-react';
 import { useState } from 'react';
-import { Link, NavLink, Outlet } from 'react-router';
+import { SearchDialog, useSearchShortcut } from '@/search/search-dialog';
+import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import { lastRunText } from '@/lib/dates';
 import { useStatus } from '@/lib/queries';
 import { cn } from '@/lib/utils';
 import { ThemeMenu } from './theme-menu';
+import { Button } from './ui/button';
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from './ui/sheet';
 
 interface Screen {
@@ -34,8 +37,12 @@ const SCREENS: Screen[] = [
   { path: '/stats', name: 'Stats', icon: ChartColumn },
 ];
 
+const SHORTCUT = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘K' : 'Ctrl K';
+
 /** What stays around every screen: the sidebar, or the top bar and the tabs on phones. */
 export function Shell() {
+  const [isSearching, setIsSearching] = useState(false);
+  useSearchShortcut(() => setIsSearching(true));
   return (
     <div className="flex min-h-dvh phone:flex-col">
       <a
@@ -52,6 +59,15 @@ export function Shell() {
           </Link>
           <ThemeMenu />
         </div>
+        <Button
+          aria-keyshortcuts="Meta+K Control+K"
+          onClick={() => setIsSearching(true)}
+          className="shrink-0 justify-start font-normal text-muted-foreground phone:ml-2 phone:w-11 phone:justify-center phone:border-transparent phone:bg-transparent phone:px-0"
+        >
+          <Search aria-hidden />
+          <span className="flex-1 text-left phone:sr-only">Search</span>
+          <kbd aria-hidden className="rounded-md border px-[7px] py-px font-sans text-[13px] phone:hidden">{SHORTCUT}</kbd>
+        </Button>
         <nav aria-label="Main" className="flex flex-col gap-0.5 phone:hidden">
           {SCREENS.map((screen) => (
             <MenuLink key={screen.path} screen={screen} />
@@ -67,6 +83,7 @@ export function Shell() {
         <Outlet />
       </main>
       <TabBar />
+      <SearchDialog isOpen={isSearching} onClose={() => setIsSearching(false)} />
     </div>
   );
 }
@@ -104,6 +121,8 @@ const TAB =
 
 function TabBar() {
   const [isOpen, setIsOpen] = useState(false);
+  const { pathname } = useLocation();
+  const isInMore = SCREENS.some((screen) => !screen.tab && screen.path === pathname);
   return (
     <nav
       aria-label="Tabs"
@@ -119,7 +138,7 @@ function TabBar() {
           ),
       )}
       <Sheet open={isOpen} onOpenChange={setIsOpen}>
-        <SheetTrigger className={TAB}>
+        <SheetTrigger className={TAB} aria-current={isInMore ? 'page' : undefined}>
           <Ellipsis size={22} strokeWidth={1.75} aria-hidden />
           More
         </SheetTrigger>

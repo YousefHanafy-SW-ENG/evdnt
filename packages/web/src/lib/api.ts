@@ -2,6 +2,12 @@ import type {
   DaysReply,
   ErrorReply,
   ItemPatch,
+  ItemsReply,
+  Project,
+  ProjectPatch,
+  ProjectsReply,
+  SearchReply,
+  StatsReply,
   StatusReply,
   WorkItem,
 } from '@evdnt/server/types';
@@ -44,9 +50,36 @@ export const getItem = (id: string, signal?: AbortSignal) =>
 
 export const getStatus = (signal?: AbortSignal) => request<StatusReply>('/status', { signal });
 
-export const patchItem = (id: string, patch: ItemPatch) =>
-  request<WorkItem>(`/items/${encodeURIComponent(id)}`, {
+export const getItems = (filter: { star?: boolean }, signal?: AbortSignal) =>
+  request<ItemsReply>(`/items${filter.star ? '?star=true' : ''}`, { signal });
+
+/** All projects, also the ones that are turned off. */
+export async function getProjects(signal?: AbortSignal): Promise<ProjectsReply> {
+  const [on, off] = await Promise.all([
+    request<ProjectsReply>('/projects', { signal }),
+    request<ProjectsReply>('/projects?hidden=true', { signal }),
+  ]);
+  // One order for both, so that a card stays in its place when it is turned off.
+  const projects = [...on.projects, ...off.projects].sort(
+    (a, b) => (b.latest?.date ?? '').localeCompare(a.latest?.date ?? '') || a.color - b.color,
+  );
+  return { month: on.month, projects };
+}
+
+export const getStats = (signal?: AbortSignal) => request<StatsReply>('/stats', { signal });
+
+export const search = (text: string, signal?: AbortSignal) =>
+  request<SearchReply>(`/search?${new URLSearchParams({ q: text })}`, { signal });
+
+const patch = <T>(path: string, body: object) =>
+  request<T>(path, {
     method: 'PATCH',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(patch),
+    body: JSON.stringify(body),
   });
+
+export const patchItem = (id: string, changes: ItemPatch) =>
+  patch<WorkItem>(`/items/${encodeURIComponent(id)}`, changes);
+
+export const patchProject = (id: string, changes: ProjectPatch) =>
+  patch<Project>(`/projects/${encodeURIComponent(id)}`, changes);

@@ -2,10 +2,12 @@ import type { ItemPatch, WorkItem } from '@evdnt/server/types';
 import { ArrowLeft, Check, Copy, Eye, EyeOff, Pencil, Star } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { ProjectDot } from '@/components/project-dot';
 import { Button } from '@/components/ui/button';
+import { copyText } from '@/lib/clipboard';
 import { useEditItem } from '@/lib/queries';
 import { ItemForm } from './item-form';
-import { itemMeta, ProjectDot } from './item-meta';
+import { itemMeta } from './item-meta';
 import { PanelActions, PanelBody } from './panel-layout';
 
 interface ItemPanelProps {
@@ -55,7 +57,7 @@ export function ItemPanel({ item, back, onStartEdit, onHidden }: ItemPanelProps)
   };
 
   const copyBullet = () => {
-    navigator.clipboard.writeText(item.resumeBullet).then(
+    copyText(item.resumeBullet).then(
       () => toast.success('Bullet copied'),
       () => toast.error('The browser did not allow copying.'),
     );
@@ -76,7 +78,7 @@ export function ItemPanel({ item, back, onStartEdit, onHidden }: ItemPanelProps)
       )}
       <div className="flex items-center justify-between gap-3">
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          <ProjectDot item={item} />
+          <ProjectDot project={item.project} />
           {itemMeta(item)}
         </p>
         <Button

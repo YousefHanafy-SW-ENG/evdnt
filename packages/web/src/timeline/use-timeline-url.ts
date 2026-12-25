@@ -22,15 +22,18 @@ export function useTimelineUrl() {
     return `/${query.size > 0 ? `?${query}` : ''}`;
   };
 
+  const { fromList: isFromList = false } = (location.state ?? {}) as { fromList?: boolean };
+
   return {
     month,
     project,
     item,
     urlWith,
+    /** The open entry was picked in the list, not opened by a link or a search. */
+    isFromList,
     /** Leaves the full-screen entry on a phone, like the browser's back button if it came from the list. */
     goBack: () => {
-      const { fromList } = (location.state ?? {}) as { fromList?: boolean };
-      if (fromList) navigate(-1);
+      if (isFromList) navigate(-1);
       else navigate(urlWith({ item: undefined }), { replace: true });
     },
     /** Changes the address without a new step for the back button. */

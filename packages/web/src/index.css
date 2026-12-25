@@ -1,5 +1,6 @@
 @import 'tailwindcss';
 @import '@fontsource-variable/geist/wght.css';
+@import '@fontsource-variable/geist-mono/wght.css';
 
 @custom-variant dark (&:where(.dark, .dark *));
 /* The design has one breakpoint: sidebar above it, top bar and tabs below it. */
@@ -26,11 +27,20 @@
   --p4: #b9a3f5;
   --p5: #f0a175;
   --p6: #b5cc6a;
+  /* The daily grid on Stats, from no work to a lot. */
+  --h0: #1f2429;
+  --h1: #2f5c80;
+  --h2: #5aa0d6;
+  --h3: #c4e4ff;
+  --switch-on: #2f7fc4;
+  --switch-off: #77808a;
   --sh: 0 1px 0 rgb(255 255 255 / 0.03) inset;
   --pop: 0 24px 60px rgb(0 0 0 / 0.6);
   color-scheme: dark;
 }
-:root.light {
+/* `.paper` keeps the light colors in both themes, for the CV section. */
+:root.light,
+.paper {
   --bg: #f6f7f9;
   --panel: #ffffff;
   --line: #dce1e7;
@@ -48,6 +58,10 @@
   --p4: #7650c4;
   --p5: #b4551d;
   --p6: #5f7a14;
+  --h0: #e6eaef;
+  --h1: #b4d7f3;
+  --h2: #5a9fd8;
+  --h3: #134f85;
   --sh: 0 1px 2px rgb(20 30 45 / 0.05);
   --pop: 0 24px 60px rgb(20 30 45 / 0.22);
   color-scheme: light;
@@ -56,6 +70,7 @@
 /* The names that shadcn/ui components use, so new ones fit in without changes. */
 @theme inline {
   --font-sans: 'Geist Variable', system-ui, sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
   --color-background: var(--bg);
   --color-foreground: var(--tx);
   --color-card: var(--panel);
@@ -118,6 +133,13 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* On phones, messages go above a button that is pinned over the tabs, not over it. */
+@variant phone {
+  :root:has([data-bottom-bar]) [data-sonner-toaster] {
+    --mobile-offset-bottom: 163px !important;
   }
 }
 

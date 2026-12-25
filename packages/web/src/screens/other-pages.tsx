@@ -1,4 +1,5 @@
 import { Link, useRouteError } from 'react-router';
+import { PageHeader } from '@/components/page-header';
 import { Button } from '@/components/ui/button';
 import { usePageTitle } from '@/lib/use-page-title';
 
@@ -6,10 +7,7 @@ import { usePageTitle } from '@/lib/use-page-title';
 export function NotBuiltPage({ title }: { title: string }) {
   usePageTitle(title);
   return (
-    <>
-      <h1 className="text-[34px] leading-[1.15] font-semibold tracking-[-.02em] phone:text-[28px]">{title}</h1>
-      <p className="mt-1.5 text-muted-foreground">This screen is not built yet.</p>
-    </>
+    <PageHeader title={title}>This screen is not built yet.</PageHeader>
   );
 }
 
@@ -17,9 +15,8 @@ export function NotFoundPage() {
   usePageTitle('Page not found');
   return (
     <>
-      <h1 className="text-[34px] leading-[1.15] font-semibold tracking-[-.02em] phone:text-[28px]">Page not found</h1>
-      <p className="mt-1.5 mb-5 text-muted-foreground">There is nothing at this address.</p>
-      <Button asChild>
+      <PageHeader title="Page not found">There is nothing at this address.</PageHeader>
+      <Button asChild className="mt-5">
         <Link to="/">Go to the Timeline</Link>
       </Button>
     </>

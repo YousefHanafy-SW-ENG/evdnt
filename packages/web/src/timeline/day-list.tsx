@@ -1,8 +1,9 @@
 import type { Day, WorkItem } from '@evdnt/server/types';
 import { useEffect, useRef, type MouseEvent } from 'react';
 import { Link } from 'react-router';
+import { ProjectDot } from '@/components/project-dot';
 import { dayTitle } from '@/lib/dates';
-import { itemMeta, ProjectDot } from './item-meta';
+import { itemMeta } from './item-meta';
 import type { TimelineUrl } from './use-timeline-url';
 
 interface DayListProps {
@@ -16,11 +17,16 @@ interface DayListProps {
 }
 
 export function DayList({ days, month, url, selectedId, onOpenByKeyboard }: DayListProps) {
-  // After a refresh or from a link, the open entry can be far down the list.
-  const first = useRef(url.item);
+  // After a refresh, or from a link or a search, the open entry can be far down the list. The list of
+  // another month can come later than the address, so this waits until the row is there.
+  const scrolledTo = useRef<string>(undefined);
   useEffect(() => {
-    if (first.current) document.getElementById(rowId(first.current))?.scrollIntoView({ block: 'nearest' });
-  }, []);
+    if (!url.item || url.item === scrolledTo.current) return;
+    const row = document.getElementById(rowId(url.item));
+    if (!row) return;
+    if (!url.isFromList) row.scrollIntoView({ block: 'nearest' });
+    scrolledTo.current = url.item;
+  }, [url.item, url.isFromList, days]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -88,7 +94,7 @@ function ItemRow({ item, to, isSelected, onClick }: ItemRowProps) {
       aria-current={isSelected ? 'true' : undefined}
       className="flex min-h-15 scroll-my-24 items-center gap-3 rounded-xl px-3 py-2 transition-colors duration-100 hover:bg-accent desktop:aria-[current]:bg-accent"
     >
-      <ProjectDot item={item} />
+      <ProjectDot project={item.project} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="font-medium break-words">{item.title}</span>
         <span className="text-sm text-muted-foreground">{itemMeta(item)}</span>

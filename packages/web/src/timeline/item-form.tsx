@@ -11,6 +11,7 @@ import {
   AlertDialogFooter,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { Field, INPUT } from '@/components/field';
 import { Button } from '@/components/ui/button';
 import { useEditItem } from '@/lib/queries';
 import { PanelActions, PanelBody } from './panel-layout';
@@ -199,19 +200,5 @@ export function ItemForm({ item, top, onDone }: ItemFormProps) {
         </AlertDialogContent>
       </AlertDialog>
     </form>
-  );
-}
-
-const INPUT =
-  'w-full min-h-11 rounded-[10px] border bg-background px-3 py-2.5 text-foreground aria-invalid:border-destructive phone:bg-card';
-
-function Field({ label, htmlFor, children }: { label: string; htmlFor: string; children: ReactNode }) {
-  return (
-    <div>
-      <label htmlFor={htmlFor} className="mb-1 block text-[15px] font-semibold text-muted-foreground">
-        {label}
-      </label>
-      {children}
-    </div>
   );
 }
