@@ -1,0 +1,5 @@
+packages:
+  - packages/*
+# esbuild works without its install script; its binary is an optional dependency.
+allowBuilds:
+  esbuild: false

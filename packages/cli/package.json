@@ -1,0 +1,23 @@
+{
+  "name": "evdnt",
+  "version": "0.0.0",
+  "description": "Turns each day's AI coding sessions and git commits into a work log",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "evdnt": "dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "commander": "^15.1.0"
+  }
+}

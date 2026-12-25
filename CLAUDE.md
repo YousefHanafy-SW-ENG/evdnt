@@ -1,0 +1,50 @@
+# evdnt
+
+A free, open-source (MIT) CLI and web dashboard. Run `evdnt` at the end of the day and it turns that day's AI coding sessions and git commits into a work log: a summary per project, plus work items with a resume bullet and an interview story. Days roll up into weekly, monthly and yearly reports.
+
+`docs/plan.md` is the source of truth. It has 15 build steps; do only the step you are asked for. The dashboard design is in `docs/design` (read its `README.md` first).
+
+## How it works
+
+1. The CLI reads AI tool sessions (Claude Code first; Codex CLI, Gemini CLI and Cursor are experimental) and git commits.
+2. It extracts the useful text, redacts it, and asks the user's own AI CLI to summarize: one call per project per day.
+3. It merges and saves to SQLite (`~/.evdnt/evdnt.db`) or Turso, then opens the dashboard on `localhost:4000`.
+
+Main commands: `evdnt`, `evdnt online`, `evdnt doctor`. `evdnt --help` shows only these three; the extras (`--days`, `--no-open`, `folder`, `report`, `export`, `import`) appear with `--help --all`.
+
+## Stack
+
+TypeScript (strict), Node 22+, pnpm workspaces. Published to npm as the single package `evdnt`.
+
+- `packages/core` (`@evdnt/core`): Drizzle schema, db client (@libsql/client), capture, redact, git, AI, merge, reports, `prompts/`. Zod for validation.
+- `packages/cli` (`evdnt`): commander, @clack/prompts. Bundles the other packages.
+- `packages/server` (`@evdnt/server`): Fastify API, serves the built web app, optional password login.
+- `packages/web` (`@evdnt/web`): React, Vite, Tailwind, TanStack Query, React Router.
+
+tsup builds core, cli and server; Vite builds web. Add each dependency in the step that first uses it.
+
+## Rules
+
+- **Local-first.** Data stays in a SQLite file on the user's machine. Turso and hosting are optional settings; only `DATABASE_URL` changes. Nothing is ever sent to the evdnt authors.
+- **No secrets stored.** Redact keys, tokens, JWTs, private keys, `.env` values, emails and phone numbers before anything is saved. Fixtures must be redacted too.
+- **Numbers are computed in code,** never by the AI: time, commit counts, prompt counts. Prompts must never invent numbers.
+- **Raw data stays raw.** Never edit `sessions` or `commits`. Never overwrite a field listed in `edited_fields`, or an edited report without confirmation.
+- **Validate AI replies with Zod.** Retry once, then save a stats-only entry.
+- **evdnt never logs itself.** Run AI CLIs from `~/.evdnt/ai` and ignore sessions from that folder.
+- **Run by hand.** No hooks and no background process.
+- **Re-runs are safe.** The same day twice must not create duplicates. Days follow the laptop's local time zone.
+- **Never fail silently.** An unreadable source is skipped with a clear message and the rest still finishes.
+
+## Commands
+
+```sh
+pnpm install
+pnpm build                 # all packages
+pnpm typecheck             # all packages; run pnpm build first
+pnpm test                  # all tests, once
+pnpm test packages/cli     # one package
+pnpm test:watch
+pnpm evdnt --help          # runs the built CLI, so run pnpm build first
+```
+
+Tests use Vitest and live in `packages/*/test` or next to the source as `*.test.ts`. Fixture transcripts are in `packages/core/test/fixtures`.
