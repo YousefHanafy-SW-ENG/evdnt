@@ -19,7 +19,7 @@ const get = async (query = '?period=month&date=2026-11-15') => (await call('GET'
 const generate = (more = {}) => call('POST', '/reports/month/generate', { date: '2026-11-15', ...more });
 const idle = () => vi.waitFor(async () => expect((await get()).writing.state).toBe('idle'));
 
-const start = async (provider: AiProvider | undefined, lock: () => Promise<() => void> = async () => release) => {
+const start = async (provider: AiProvider, lock: () => Promise<() => void> = async () => release) => {
   app = await createServer({ db: database.db, ai: provider, lock, onError: () => {} });
 };
 beforeEach(async () => {
@@ -126,12 +126,6 @@ test('a running evdnt and an AI problem are explained, and it can be tried again
   await generate();
   await idle();
   expect((await get()).report).not.toBeNull();
-});
-
-test('without an AI the request is saved for the laptop', async () => {
-  await start(undefined);
-  expect((await generate()).body.writing).toEqual({ state: 'requested' });
-  expect((await generate()).body.writing).toEqual({ state: 'requested' });
 });
 
 test('nothing is written without entries, and hidden entries take their report along', async () => {

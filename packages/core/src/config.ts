@@ -27,22 +27,6 @@ const configSchema = z.object({
   emails: z.array(text).default([]),
   /** The AI that writes the summaries. */
   ai: z.enum(['claude_code']).optional(),
-  databaseUrl: text.optional(),
-  databaseAuthToken: text.optional(),
-  /** For the dashboard's login page. */
-  password: text.optional(),
-  /** The online page. With it, `evdnt` opens this instead of localhost. */
-  dashboardUrl: text.optional(),
-  /** Where `evdnt online` goes on. The database is only here until the log is copied into it. */
-  online: z
-    .object({
-      step: z.enum(['copy', 'cleanup', 'page']),
-      databaseUrl: text.optional(),
-      databaseAuthToken: text.optional(),
-      /** The database on this laptop before, which can be deleted now. */
-      oldFile: text.optional(),
-    })
-    .optional(),
 });
 
 export type Config = z.infer<typeof configSchema>;
@@ -51,30 +35,16 @@ type RawConfig = Record<string, unknown>;
 export const configPath = () => join(evdntHome(), 'config.json');
 
 /**
- * Reads config.json; environment variables override it. A missing file gives the defaults; a broken
+ * Reads config.json; EVDNT_AI overrides its `ai`. A missing file gives the defaults; a broken
  * one is an error that says where the mistake is, without quoting the file.
  */
 export async function readConfig(): Promise<Config> {
   const { config } = await readFileConfig();
-  const env = (name: string) => process.env[name]?.trim() || undefined;
-
-  const ai = configSchema.shape.ai.safeParse(env('EVDNT_AI'));
+  const ai = configSchema.shape.ai.safeParse(process.env.EVDNT_AI?.trim() || undefined);
   if (!ai.success) {
     throw new Error('EVDNT_AI has a value evdnt does not support yet. Set it to claude_code, or unset it.');
   }
-  const url = env('DATABASE_URL');
-  const token = env('DATABASE_AUTH_TOKEN');
-  // The saved token belongs to the saved database, so it is never sent to another one.
-  const isOtherDatabase = url !== undefined && url !== config.databaseUrl;
-  return {
-    ...config,
-    ai: ai.data ?? config.ai,
-    databaseUrl: url ?? config.databaseUrl,
-    databaseAuthToken: token ?? (isOtherDatabase ? undefined : config.databaseAuthToken),
-    password: env('EVDNT_PASSWORD') ?? config.password,
-    // The page shows the saved database, not another one.
-    dashboardUrl: isOtherDatabase ? undefined : config.dashboardUrl,
-  };
+  return { ...config, ai: ai.data ?? config.ai };
 }
 
 async function readFileConfig(): Promise<{ raw: RawConfig; config: Config }> {
@@ -111,14 +81,6 @@ async function writeConfig(raw: RawConfig): Promise<void> {
     await rm(draft, { force: true });
     throw error;
   }
-}
-
-/** Changes some settings and keeps the rest. `undefined` removes one. */
-export async function updateConfig(
-  changes: Partial<Pick<Config, 'databaseUrl' | 'databaseAuthToken' | 'dashboardUrl' | 'online'>>,
-): Promise<void> {
-  const { raw } = await readFileConfig();
-  await writeConfig({ ...raw, ...changes });
 }
 
 /** Whether other users of this computer can read config.json. Windows has no such bits. */

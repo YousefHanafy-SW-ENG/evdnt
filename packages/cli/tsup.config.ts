@@ -2,8 +2,7 @@ import { cp } from 'node:fs/promises';
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  // `server` is what the Dockerfile starts.
-  entry: ['src/index.ts', 'src/server.ts'],
+  entry: ['src/index.ts'],
   format: ['esm'],
   target: 'node22',
   clean: true,

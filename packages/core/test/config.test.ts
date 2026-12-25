@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, statSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { addEmail, addFolder, openDatabase, readConfig, runDaily, saveFolders } from '../src/index';
+import { addEmail, addFolder, readConfig, runDaily, saveFolders } from '../src/index';
 import { findJsonMistake } from '../src/json-mistake';
 import { createHome, mockAi } from './daily-setup';
 
@@ -28,27 +28,15 @@ describe('reading', () => {
     expect(existsSync(path())).toBe(false);
   });
 
-  test('environment variables override the file', async () => {
-    save({ databaseUrl: 'libsql://a.example', databaseAuthToken: 'one', password: 'p1' });
-    expect(await readConfig()).toMatchObject({ databaseUrl: 'libsql://a.example', databaseAuthToken: 'one' });
-    vi.stubEnv('DATABASE_AUTH_TOKEN', 'two');
-    vi.stubEnv('EVDNT_PASSWORD', 'p2');
+  test('EVDNT_AI overrides the file', async () => {
     vi.stubEnv('EVDNT_AI', 'claude_code');
-    expect(await readConfig()).toMatchObject({ databaseAuthToken: 'two', password: 'p2', ai: 'claude_code' });
+    expect(await readConfig()).toMatchObject({ ai: 'claude_code' });
     vi.stubEnv('EVDNT_AI', 'codex');
     await expect(readConfig()).rejects.toThrow('EVDNT_AI');
   });
 
-  test('the saved token is not used for another database', async () => {
-    save({ databaseUrl: 'libsql://a.example', databaseAuthToken: 'one' });
-    vi.stubEnv('DATABASE_URL', 'libsql://b.example');
-    const config = await readConfig();
-    expect(config.databaseUrl).toBe('libsql://b.example');
-    expect(config.databaseAuthToken).toBeUndefined();
-  });
-
   test('a broken file is named with the place, but not quoted', async () => {
-    const content = '{\n  "databaseAuthToken": "hush-hush"\n  "emails": []\n}';
+    const content = '{\n  "apiKey": "hush-hush"\n  "emails": []\n}';
     home.write(FILE, content);
     const error = await readConfig().catch((e: Error) => e.message);
     expect(error).toContain(`${path()} is not valid JSON. Fix line 3, column 3: expected a comma or }.`);
@@ -153,12 +141,4 @@ test('EVDNT_HOME moves everything but the folder of the AI calls', async () => {
     expect(existsSync(join(home.home, 'trial', name))).toBe(true);
   }
   expect(existsSync(join(home.home, '.evdnt'))).toBe(false);
-});
-
-test('a database URL in config.json is used', async () => {
-  save({ databaseUrl: 'file:~/other/log.db' });
-  await runDaily({ provider: mockAi() });
-  expect(existsSync(join(home.home, 'other/log.db'))).toBe(true);
-  expect(existsSync(join(home.home, '.evdnt/evdnt.db'))).toBe(false);
-  (await openDatabase({ url: 'file:~/other/log.db' })).$client.close();
 });

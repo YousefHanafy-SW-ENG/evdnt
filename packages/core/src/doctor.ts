@@ -9,14 +9,12 @@ import { configPath, isConfigExposed, readConfig, type Config } from './config';
 import { savedMachineName } from './daily/machine';
 import { getMeta, listMeta, metaKeys } from './daily/meta';
 import { ProjectLocator } from './daily/projects';
-import { connectDatabase, databaseFile, isDatabaseNewer, type Database } from './db/client';
+import { connectDatabase, defaultDatabaseFile, type Database } from './db/client';
 import { projects } from './db/schema';
 import { unlistedConfigDir } from './first-run';
 import { findUnlistedEmails, unlistedEmailHint, userEmail } from './git/index';
 import { git, GitError } from './git/run';
 import { expandHome, shellPath, shortenHome } from './home';
-import { checkPage } from './online/page';
-import { onlineProblem } from './online/problem';
 import { redact } from './redact/index';
 
 export interface Check {
@@ -31,10 +29,6 @@ export interface Check {
 export interface DoctorOptions {
   provider: AiProvider;
   nodeVersion?: string;
-  /** For a database that does not answer. */
-  timeoutMs?: number;
-  /** A free server sleeps, and needs about a minute to wake up. */
-  pageWaitMs?: number;
 }
 
 const MIN_NODE = [22, 12] as const;
@@ -50,16 +44,15 @@ const skipped = (text: string): Result => ({ status: 'skipped', text });
 
 /** Checks the whole setup. Changes nothing, and never asks the AI anything. */
 export async function runDoctor(options: DoctorOptions): Promise<Check[]> {
-  const { provider, nodeVersion = process.versions.node, timeoutMs = 10_000 } = options;
+  const { provider, nodeVersion = process.versions.node } = options;
   const checks: Check[] = [];
-  const secrets: string[] = [];
   /** One check that fails in an unexpected way must not hide the others. */
   const add = async (name: string, check: () => Promise<Result | Result[]>) => {
     let results: Result | Result[];
     try {
       results = await check();
     } catch (error) {
-      results = problem(`could not be checked: ${reason(error, secrets)}`, 'Fix that, then run: evdnt doctor');
+      results = problem(`could not be checked: ${reason(error)}`, 'Fix that, then run: evdnt doctor');
     }
     for (const result of [results].flat()) checks.push({ name, ...result });
   };
@@ -74,13 +67,6 @@ export async function runDoctor(options: DoctorOptions): Promise<Check[]> {
       const text = (error as Error).message.replace(/\s*\n\s*/g, ' ');
       return problem(text, 'Correct it, then run: evdnt doctor');
     }
-    secrets.push(...[
-      config.databaseUrl,
-      config.databaseAuthToken,
-      config.password,
-      config.online?.databaseUrl,
-      config.online?.databaseAuthToken,
-    ].filter((s) => s !== undefined));
     return checkConfig();
   });
 
@@ -89,16 +75,11 @@ export async function runDoctor(options: DoctorOptions): Promise<Check[]> {
   let isReady = false;
   await add('Database', async () => {
     if (!config) return skipped('not checked, because of the config');
-    const opened = await openForReading(config, timeoutMs, secrets);
+    const opened = await openForReading();
     db = opened.db;
     isReady = opened.isReady;
     return opened.result;
   });
-
-  if (config?.dashboardUrl || config?.online) {
-    const { dashboardUrl } = config;
-    await add('Online page', () => checkOnlinePage(dashboardUrl, isReady ? db : undefined, options.pageWaitMs));
-  }
 
   try {
     let folders: string[] = [];
@@ -146,106 +127,61 @@ async function checkConfig(): Promise<Result> {
     );
   }
   const exists = await stat(path).then(() => true, () => false);
-  const names = ['DATABASE_URL', 'DATABASE_AUTH_TOKEN', 'EVDNT_AI', 'EVDNT_PASSWORD', 'EVDNT_HOME'];
+  const names = ['EVDNT_AI', 'EVDNT_HOME'];
   const set = names.filter((name) => process.env[name]?.trim());
   const file = exists ? shortenHome(path) : 'no config.json, so the defaults are used';
   return ok(set.length > 0 ? `${file} (set in the environment: ${set.join(', ')})` : file);
 }
 
-async function openForReading(
-  config: Config,
-  timeoutMs: number,
-  secrets: string[],
-): Promise<{ result: Result; db?: Database; isReady: boolean }> {
-  const file = databaseFile(config.databaseUrl);
-  if (file) {
-    const exists = await stat(file).then(
-      () => true,
-      (error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') return false;
-        throw error;
-      },
-    );
-    if (!exists) return { result: ok('not created yet; the next run creates it'), isReady: false };
-    try {
-      await access(file, constants.R_OK | constants.W_OK);
-      await access(dirname(file), constants.W_OK);
-    } catch {
-      const fix = `Run: chmod u+rwX ${shellPath(dirname(file))} ${shellPath(file)}`;
-      return { result: problem(`evdnt may not write to ${shortenHome(file)}.`, fix), isReady: false };
-    }
+async function openForReading(): Promise<{ result: Result; db?: Database; isReady: boolean }> {
+  const file = defaultDatabaseFile();
+  const exists = await stat(file).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    },
+  );
+  if (!exists) return { result: ok('not created yet; the next run creates it'), isReady: false };
+  try {
+    await access(file, constants.R_OK | constants.W_OK);
+    await access(dirname(file), constants.W_OK);
+  } catch {
+    const fix = `Run: chmod u+rwX ${shellPath(dirname(file))} ${shellPath(file)}`;
+    return { result: problem(`evdnt may not write to ${shortenHome(file)}.`, fix), isReady: false };
   }
 
-  const place = file ? shortenHome(file) : 'the online database';
+  const place = shortenHome(file);
   let db: Database | undefined;
   try {
-    db = connectDatabase({ url: config.databaseUrl, authToken: config.databaseAuthToken });
+    db = connectDatabase(file);
     const { $client: client } = db;
-    const tables = await withTimeout(
-      client.execute("select name from sqlite_master where type = 'table' and name in ('meta', 'projects')"),
-      timeoutMs,
+    const tables = await client.execute(
+      "select name from sqlite_master where type = 'table' and name in ('meta', 'projects')",
     );
-    if (file) {
-      const [row] = (await client.execute('pragma quick_check(1)')).rows;
-      if (row?.[0] !== 'ok') throw new Error('SQLITE_CORRUPT');
-    }
+    const [row] = (await client.execute('pragma quick_check(1)')).rows;
+    if (row?.[0] !== 'ok') throw new Error('SQLITE_CORRUPT');
     const isReady = tables.rows.length === 2;
-    if (isReady && (await withTimeout(isDatabaseNewer(db), timeoutMs))) {
-      db.$client.close();
-      const fix = 'Install the newest evdnt on this laptop.';
-      return { result: problem(`${place} was saved by a newer evdnt.`, fix), isReady: false };
-    }
     return { db, isReady, result: ok(isReady ? place : `${place} is empty; the next run fills it`) };
   } catch (error) {
     db?.$client.close();
-    return { result: databaseProblem(error, file, place, secrets), isReady: false };
+    return { result: databaseProblem(error, file), isReady: false };
   }
 }
 
-function databaseProblem(error: unknown, file: string | undefined, place: string, secrets: string[]): Result {
+function databaseProblem(error: unknown, file: string): Result {
+  const place = shortenHome(file);
   const { code, message, cause } = error as Error & { code?: string };
   const details = [code, message, (cause as Error | undefined)?.message].join(' ');
-  if (file) {
-    if (/SQLITE_(BUSY|LOCKED)/.test(details)) {
-      return problem(`${place} is in use.`, 'Wait for the other evdnt to finish, then run: evdnt doctor');
-    }
-    if (/SQLITE_(NOTADB|CORRUPT)|not a database|malformed/i.test(details)) {
-      const path = shellPath(file);
-      const fix = `Move it away and start a new one: mv ${path} ${shellPath(`${file}.broken`)} && evdnt --days 30`;
-      return problem(`${place} is damaged.`, fix);
-    }
-  } else {
-    const where = process.env.DATABASE_URL?.trim() ? 'the environment' : shortenHome(configPath());
-    const kind = onlineProblem(error);
-    if (kind === 'token') {
-      const setting = process.env.DATABASE_AUTH_TOKEN?.trim()
-        ? 'DATABASE_AUTH_TOKEN in the environment'
-        : `databaseAuthToken in ${shortenHome(configPath())}`;
-      return problem(`${place} refused the token.`, `Create a new token and save it as ${setting}.`);
-    }
-    if (kind === 'url') {
-      return problem('the database URL is not valid.', `Correct it in ${where}. It starts with libsql://`);
-    }
-    if (kind === 'offline') {
-      const fix = `Check your internet connection and the database URL in ${where}.`;
-      return problem(`${place} does not answer.`, fix);
-    }
+  if (/SQLITE_(BUSY|LOCKED)/.test(details)) {
+    return problem(`${place} is in use.`, 'Wait for the other evdnt to finish, then run: evdnt doctor');
   }
-  return problem(`${place} cannot be opened: ${reason(error, secrets)}`, 'Fix that, then run: evdnt doctor');
-}
-
-async function checkOnlinePage(url: string | undefined, db: Database | undefined, waitMs = 90_000): Promise<Result> {
-  if (!url) return warning('the online setup is not finished.', 'To go on, run: evdnt online');
-  const page = await checkPage(url, { waitMs });
-  if (page.status !== 'ok') return problem(page.text, page.fix);
-  const seen = db && (await getMeta(db, metaKeys.pageUrl));
-  if (db && seen !== url) {
-    return problem(
-      `${url} does not use the database of this laptop.`,
-      'Compare DATABASE_URL in the settings of the page with databaseUrl in config.json.',
-    );
+  if (/SQLITE_(NOTADB|CORRUPT)|not a database|malformed/i.test(details)) {
+    const path = shellPath(file);
+    const fix = `Move it away and start a new one: mv ${path} ${shellPath(`${file}.broken`)} && evdnt --days 30`;
+    return problem(`${place} is damaged.`, fix);
   }
-  return ok(`${url}, and it asks visitors for the password`);
+  return problem(`${place} cannot be opened: ${reason(error)}`, 'Fix that, then run: evdnt doctor');
 }
 
 /** One line per folder, and the repos worked in lately. */
@@ -385,21 +321,8 @@ async function checkLastRun(db: Database, folders: string[]): Promise<Result> {
   return warning(text, 'To save them before that, run: evdnt');
 }
 
-async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('timeout')), ms);
-  });
-  try {
-    return await Promise.race([work, timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** An error on one line, without the values of secret settings. */
-function reason(error: unknown, secrets: string[]): string {
-  let text = error instanceof Error ? error.message : String(error);
-  for (const secret of secrets) text = text.replaceAll(secret, '[hidden]');
+/** An error on one line, without secrets. */
+function reason(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
   return redact(text).text.replace(/\s+/g, ' ').trim().slice(0, 300);
 }

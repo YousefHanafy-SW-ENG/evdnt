@@ -44,7 +44,7 @@ const isListed = and(eq(workItems.hidden, false), eq(projects.hidden, false))!;
 const monthOf = (date: string) => date.slice(0, 7);
 const newestFirst = [desc(workItems.lastDate), desc(workItems.id)];
 
-export async function getStatus(db: Database): Promise<Omit<StatusReply, 'canLogOut'>> {
+export async function getStatus(db: Database): Promise<StatusReply> {
   const { visible } = await loadProjects(db);
   const runs = [...(await listMeta(db, 'last_run_at:')).values()].sort();
   const unfinished = await loadUnfinished(db);

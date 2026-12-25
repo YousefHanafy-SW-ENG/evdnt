@@ -19,7 +19,6 @@
   },
   "dependencies": {
     "@evdnt/core": "workspace:*",
-    "@fastify/cookie": "^11.1.6",
     "@fastify/static": "^11.0.0",
     "@libsql/client": "^0.18.0",
     "drizzle-orm": "^0.45.4",

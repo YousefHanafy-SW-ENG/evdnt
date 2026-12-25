@@ -1,7 +1,6 @@
 import { REPORT_PERIODS, type ReportPeriod } from '@evdnt/core';
 import { Argument, Command, InvalidArgumentError, Option } from 'commander';
 import pkg from '../package.json';
-import { onlineCommand } from './online';
 import { reportCommand } from './report';
 import { addEmailCommand, addFolderCommand, doctorCommand } from './setup';
 import { runEvdnt } from './run';
@@ -56,10 +55,6 @@ export function createProgram({ showExtras = false } = {}): Command {
 
   const mainCommands = [
     program
-      .command('online')
-      .description('Put your log online to open it anywhere (optional)')
-      .action(() => onlineCommand()),
-    program
       .command('doctor')
       .description('Find what is broken and say how to fix it')
       .action(() => doctorCommand()),
@@ -85,12 +80,12 @@ export function createProgram({ showExtras = false } = {}): Command {
   program
     .command('export')
     .description('Export all data as JSON')
-    .action(stub('evdnt export', 13));
+    .action(stub('evdnt export', 12));
   program
     .command('import')
     .description('Import all data from a JSON export')
     .argument('<file>', 'file made by evdnt export')
-    .action(stub('evdnt import', 13));
+    .action(stub('evdnt import', 12));
 
   if (!showExtras) {
     program.addHelpText('after', '\nMore for power users: evdnt --help --all');

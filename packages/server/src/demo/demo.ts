@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { openDatabase } from '@evdnt/core';
 import { runDashboard } from '../dashboard';
 import { DemoAi } from './demo-ai';
@@ -12,13 +12,13 @@ import { addSampleData } from './sample-data';
 const folder = mkdtempSync(join(tmpdir(), 'evdnt-demo-'));
 process.once('exit', () => rmSync(folder, { recursive: true, force: true }));
 try {
-  const databaseUrl = pathToFileURL(join(folder, 'demo.db')).href;
-  const db = await openDatabase({ url: databaseUrl });
+  const databaseFile = join(folder, 'demo.db');
+  const db = await openDatabase(databaseFile);
   await addSampleData(db);
   db.$client.close();
   console.log('Demo with invented sample data. Changes are gone when it stops.');
   await runDashboard({
-    databaseUrl,
+    databaseFile,
     // Never a real AI, and never the lock file of the real evdnt.
     ai: new DemoAi(),
     lock: async () => () => {},

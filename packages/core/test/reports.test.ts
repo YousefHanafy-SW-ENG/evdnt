@@ -10,8 +10,6 @@ import {
   projects,
   reportMarkdown,
   reports,
-  reportVersion,
-  requestReport,
   runDaily,
   workItems,
   writeReport,
@@ -137,25 +135,6 @@ describe('a daily run', () => {
     expect(await find(FEBRUARY)).toMatchObject({ headline: 'Mine', edited: true });
     await run();
     expect(reportEvents()).toEqual([]);
-  });
-
-  test('writes what the online dashboard asked for, and keeps text edited since', async () => {
-    await logFebruary();
-    const old = { headline: 'Mine', highlights: [], learned: '', next: '' };
-    const replace = reportVersion(old);
-    const ask = () => withDb((db) => db.transaction((tx) => requestReport(tx, { ...FEBRUARY, replace })));
-    await withDb((db) =>
-      db.insert(reports).values({ ...FEBRUARY, periodStart: FEBRUARY.start, ...old, headline: 'Later', edited: true }),
-    );
-    await ask();
-    expect(await run()).toEqual(['February 2026']);
-    expect(await find(FEBRUARY)).toMatchObject({ headline: 'Later', edited: true });
-
-    await withDb((db) => db.update(reports).set(old));
-    await ask();
-    expect(await run()).toEqual(['February 2026']);
-    expect(await find(FEBRUARY)).toMatchObject({ headline: 'I built things.', edited: false });
-    expect(await run()).toEqual([]);
   });
 });
 

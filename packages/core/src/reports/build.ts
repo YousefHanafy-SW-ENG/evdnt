@@ -89,7 +89,6 @@ export async function saveReport(
   draft: ReportDraft,
   { replace, settled = false }: SaveOptions = {},
 ): Promise<boolean> {
-  await deleteMeta(tx, metaKeys.reportRequest(target.period, target.start));
   const old = await findReport(tx, target);
   if (old?.edited && reportVersion(old) !== replace) return false;
   const row = { ...draft, settled, edited: false, createdAt: new Date() };

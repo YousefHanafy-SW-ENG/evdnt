@@ -182,8 +182,7 @@ export interface ReportReply {
   report: Report | null;
   /** Work was added or changed after the report was written. */
   isOutdated: boolean;
-  /** `requested`: this server has no AI, so the next `evdnt` on the laptop writes it. */
-  writing: { state: 'idle' | 'running' | 'requested' } | { state: 'failed'; reason: string };
+  writing: { state: 'idle' | 'running' } | { state: 'failed'; reason: string };
 }
 
 /** `POST /api/reports/:period/generate`. Replies at once with a `ReportReply`; ask again until it is ready. */
@@ -233,30 +232,18 @@ export interface StatusReply {
   lastRunAt: string | null;
   /** How many project days still wait for their text. */
   unfinishedDays: number;
-  /** Whether there is a password, and so a login. */
-  canLogOut: boolean;
-}
-
-/** `POST /api/login`. Replies `{ ok: true }` and sets the session cookie. */
-export interface LoginRequest {
-  password: string;
 }
 
 export type ErrorCode =
   | 'bad_request'
-  | 'not_logged_in'
-  | 'wrong_password'
-  | 'too_many_tries'
   | 'forbidden'
   | 'not_found'
   | 'busy'
-  /** The database was changed by a newer evdnt than this server. */
-  | 'old_version'
   /** The report has edits, and replacing them was not confirmed. */
   | 'edited'
   | 'internal';
 
 /** Every reply that is not 2xx. The message is a full sentence for the user. */
 export interface ErrorReply {
-  error: { code: ErrorCode; message: string; /** Only for `wrong_password`. */ triesLeft?: number };
+  error: { code: ErrorCode; message: string };
 }

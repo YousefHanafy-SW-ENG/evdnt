@@ -2,30 +2,30 @@
 
 A free, open-source (MIT) CLI and web dashboard. Run `evdnt` at the end of the day and it turns that day's AI coding sessions and git commits into a work log: a summary per project, plus work items with a resume bullet and an interview story. Days roll up into weekly, monthly and yearly reports.
 
-`docs/plan.md` is the source of truth. It has 15 build steps; do only the step you are asked for. The dashboard design is in `docs/design` (read its `README.md` first).
+`docs/plan.md` is the source of truth. It has 14 build steps; do only the step you are asked for. The dashboard design is in `docs/design` (read its `README.md` first).
 
 ## How it works
 
 1. The CLI reads AI tool sessions (Claude Code first; Codex CLI, Gemini CLI and Cursor are experimental) and git commits.
 2. It extracts the useful text, redacts it, and asks the user's own AI CLI to summarize: one call per project per day.
-3. It merges and saves to SQLite (`~/.evdnt/evdnt.db`) or Turso, then opens the dashboard on `localhost:4000`.
+3. It merges and saves to SQLite (`~/.evdnt/evdnt.db`), then opens the dashboard on `localhost:4000`.
 
-Main commands: `evdnt`, `evdnt online`, `evdnt doctor`. `evdnt --help` shows only these three; the extras (`--days`, `--no-open`, `folder`, `report`, `export`, `import`) appear with `--help --all`.
+Main commands: `evdnt`, `evdnt doctor`. `evdnt --help` shows only these two; the extras (`--days`, `--no-open`, `folder`, `report`, `export`, `import`) appear with `--help --all`.
 
 ## Stack
 
 TypeScript (strict), Node 22+, pnpm workspaces. Published to npm as the single package `evdnt`.
 
 - `packages/core` (`@evdnt/core`): Drizzle schema, db client (@libsql/client), capture, redact, git, AI, merge, reports, `prompts/`. Zod for validation.
-- `packages/cli` (`evdnt`): commander, @clack/prompts. Bundles the other packages.
-- `packages/server` (`@evdnt/server`): Fastify API, serves the built web app, optional password login. The API types for the web app are in `src/types.ts` (`@evdnt/server/types`).
+- `packages/cli` (`evdnt`): commander. Bundles the other packages.
+- `packages/server` (`@evdnt/server`): Fastify API, serves the built web app, on 127.0.0.1 only. The API types for the web app are in `src/types.ts` (`@evdnt/server/types`).
 - `packages/web` (`@evdnt/web`): React, Vite, Tailwind, TanStack Query, React Router. shadcn/ui components are in `src/components/ui`; colors are the CSS variables in `src/index.css`.
 
 tsup builds core, cli and server; Vite builds web. Add each dependency in the step that first uses it.
 
 ## Rules
 
-- **Local-first.** Data stays in a SQLite file on the user's machine. Turso and hosting are optional settings; only `DATABASE_URL` changes. Nothing is ever sent to the evdnt authors.
+- **Local-first.** Data stays in a SQLite file on the user's machine, and the dashboard only answers on that machine. Nothing is ever sent to the evdnt authors.
 - **No secrets stored.** Redact keys, tokens, JWTs, private keys, `.env` values, emails and phone numbers before anything is saved. Fixtures must be redacted too.
 - **Numbers are computed in code,** never by the AI: time, commit counts, prompt counts. Prompts must never invent numbers.
 - **Raw data stays raw.** Never edit `sessions` or `commits`. Never overwrite a field listed in `edited_fields`, or an edited report without confirmation.

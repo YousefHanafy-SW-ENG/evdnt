@@ -1,6 +1,5 @@
 import { Monitor, Moon, Sun } from 'lucide-react';
 import { setTheme, useTheme, type Theme } from '@/lib/theme';
-import { cn } from '@/lib/utils';
 import { buttonVariants } from './ui/button';
 import {
   DropdownMenu,
@@ -16,13 +15,13 @@ const THEMES = [
   { value: 'system', name: 'System', icon: Monitor },
 ] as const;
 
-export function ThemeMenu({ className }: { className?: string }) {
+export function ThemeMenu() {
   const theme = useTheme();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label="Theme"
-        className={cn(buttonVariants({ size: 'icon' }), 'phone:border-transparent phone:bg-transparent', className)}
+        className={buttonVariants({ size: 'icon', className: 'phone:border-transparent phone:bg-transparent' })}
       >
         <Sun className="hidden dark:block" aria-hidden />
         <Moon className="dark:hidden" aria-hidden />

@@ -9,7 +9,7 @@ import {
   localDate,
 } from '../capture/index';
 import { protectConfig, readConfig, type Config } from '../config';
-import { databaseFile, openDatabase, type Database } from '../db/client';
+import { openDatabase, type Database } from '../db/client';
 import { projects } from '../db/schema';
 import {
   findUnlistedEmails,
@@ -26,9 +26,7 @@ import { acquireRunLock } from './lock';
 import { machineName } from './machine';
 import { getMeta, listMeta, metaKeys, setMeta } from './meta';
 import { writeDueReports, type ReportEvent } from '../reports/due';
-import { localTimeZone } from '../online/time-zone';
 import { ProjectFinder } from './projects';
-import { withOnlineHelp } from '../online/problem';
 import { oneLine, reasonOf } from './reason';
 import { saveDay, type DayText, type SavedItem } from './save';
 
@@ -67,14 +65,12 @@ export async function runDaily(options: DailyOptions): Promise<DailyResult> {
     const config = await readConfig();
     await protectConfig();
     const machine = await machineName();
-    return await withOnlineHelp(config.databaseUrl, async () => {
-      const db = await openDatabase({ url: config.databaseUrl, authToken: config.databaseAuthToken });
-      try {
-        return await run(db, { ...options, ...config, machine });
-      } finally {
-        db.$client.close();
-      }
-    });
+    const db = await openDatabase();
+    try {
+      return await run(db, { ...options, ...config, machine });
+    } finally {
+      db.$client.close();
+    }
   } finally {
     release();
   }
@@ -98,8 +94,6 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
     isIncomplete = true;
     warn(text);
   };
-
-  if (databaseFile(options.databaseUrl) === undefined) await setMeta(db, metaKeys.timeZone, localTimeZone());
 
   progress('Reading sessions');
   for (const { tool } of options.sources) {

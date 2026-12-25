@@ -1,17 +1,6 @@
-import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
-import { acquireRunLock, HEALTH_PATH, HEALTH_TEXT, isDatabaseNewer, periodStart, type AiProvider, type Database } from '@evdnt/core';
-import fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
-import {
-  BLOCK_SECONDS,
-  findIpHeader,
-  LoginGuard,
-  MIN_PASSWORD_LENGTH,
-  SESSION_COOKIE,
-  SESSION_SECONDS,
-  Sessions,
-  visitorAddress,
-} from './auth';
+import { acquireRunLock, periodStart, type AiProvider, type Database } from '@evdnt/core';
+import fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { Editor } from './edit';
 import { ApiError, errorHandler, notFound } from './errors';
 import * as log from './log';
@@ -32,23 +21,12 @@ import type {
 
 export interface ServerOptions {
   db: Database;
-  /** Without one, the server only works on localhost. */
-  password?: string;
-  /** Defaults to 127.0.0.1. */
-  host?: string;
-  /**
-   * The only address that browsers may use, such as `https://log.example.com`. Needed online. On
-   * this computer, it is any name of localhost.
-   */
-  address?: string;
   /** The built web app. */
   webFolder?: string;
-  /** See `findIpHeader`. */
-  ipHeader?: string;
-  /** Lets another evdnt on this laptop see which database this server shows. Only sent on localhost. */
+  /** Lets another evdnt on this laptop see which database this server shows. */
   databaseId?: string;
-  /** Writes reports. Without one, a report is requested for the next evdnt on a laptop. */
-  ai?: AiProvider;
+  /** Writes reports. */
+  ai: AiProvider;
   /** Keeps a report and a run of evdnt on this laptop apart. */
   lock?: () => Promise<() => void>;
   /** For errors that the browser is not told about. */
@@ -56,11 +34,9 @@ export interface ServerOptions {
 }
 
 export const DATABASE_HEADER = 'x-evdnt-database';
-const LOCAL_HOST = '127.0.0.1';
-const LOCAL_NAMES = ['localhost', '127.0.0.1', '[::1]'];
-
 /** Connections from this laptop only. */
-const isLoopback = (host: string) => host === LOCAL_HOST || host === '::1' || host === 'localhost';
+const HOST = '127.0.0.1';
+const LOCAL_NAMES = ['localhost', '127.0.0.1', '[::1]'];
 
 const SECURITY_HEADERS = {
   'x-robots-tag': 'noindex, nofollow',
@@ -81,12 +57,12 @@ const SECURITY_HEADERS = {
   ].join('; '),
 };
 
-/** Starts the server, or refuses to when the log would not be private. */
+/** Starts the server, for this laptop only. */
 export async function startServer(options: ServerOptions & { port: number }) {
-  const { host = LOCAL_HOST, port } = options;
+  const { port } = options;
   const app = await createServer(options);
   try {
-    await app.listen({ host, port });
+    await app.listen({ host: HOST, port });
   } catch (error) {
     await app.close();
     throw error;
@@ -96,21 +72,7 @@ export async function startServer(options: ServerOptions & { port: number }) {
 }
 
 export async function createServer(options: ServerOptions): Promise<FastifyInstance> {
-  const { db, password, host = LOCAL_HOST, webFolder, databaseId, onError = () => {} } = options;
-  const isLocal = isLoopback(host);
-  if (!isLocal && !password) {
-    throw new Error('Set EVDNT_PASSWORD first. Without a password, the dashboard only works on this computer.');
-  }
-  if (!isLocal && password!.length < MIN_PASSWORD_LENGTH) {
-    throw new Error(`EVDNT_PASSWORD is too short. Use at least ${MIN_PASSWORD_LENGTH} characters.`);
-  }
-
-  if (!isLocal && !options.address) {
-    throw new Error('Set EVDNT_ADDRESS to the address of the page, such as https://log.example.com');
-  }
-  const address = options.address ? new URL(options.address) : undefined;
-  const checkVersion = versionGuard(db);
-
+  const { db, webFolder, databaseId, onError = () => {} } = options;
   const editor = new Editor(db);
   const writer = new ReportWriter(db, editor, options.ai, options.lock ?? acquireRunLock, onError);
 
@@ -120,12 +82,8 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 
   app.addHook('onRequest', async (request, reply) => {
     reply.headers(SECURITY_HEADERS);
-    if (!isLocal) reply.header('strict-transport-security', 'max-age=31536000');
-    if (isLocal && databaseId) reply.header(DATABASE_HEADER, databaseId);
-    // The hosting service asks this under a name of its own. The reply says nothing about the log.
-    if (request.routeOptions.url === HEALTH_PATH) return;
-    checkOrigin(request, address);
-    if (request.routeOptions.url?.startsWith('/api')) await checkVersion();
+    if (databaseId) reply.header(DATABASE_HEADER, databaseId);
+    checkOrigin(request);
   });
   app.addHook('onSend', async (request, reply) => {
     if (reply.hasHeader('cache-control')) return;
@@ -134,24 +92,12 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     reply.header('cache-control', isAsset ? 'public, max-age=31536000, immutable' : 'no-cache');
   });
 
-  app.get(HEALTH_PATH, async (_request, reply) => reply.type('text/plain').header('cache-control', 'no-store').send(HEALTH_TEXT));
-
-  await app.register(cookie);
-  let sessions: Sessions | undefined;
-  if (password) {
-    sessions = new Sessions(password);
-    addLogin(app, db, sessions, options.ipHeader ?? findIpHeader());
-  }
-
   await app.register(
     async (api) => {
-      api.addHook('onRequest', async (request, reply) => {
+      api.addHook('onRequest', async (_request, reply) => {
         reply.header('cache-control', 'no-store');
-        if (sessions && !sessions.isValid(request.cookies[SESSION_COOKIE])) {
-          throw new ApiError(401, 'not_logged_in', 'Log in first.');
-        }
       });
-      addRoutes(api, db, editor, writer, sessions !== undefined);
+      addRoutes(api, db, editor, writer);
       api.setNotFoundHandler(async () => {
         throw notFound('This address');
       });
@@ -173,90 +119,28 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 }
 
 /**
- * Keeps other websites out. The Host has to be the page's own, because a site can point its own name
- * at this server. Browsers also say where a request comes from, and that has to be here too.
+ * Keeps other websites out. The Host has to be this computer, because a site can point its own name
+ * at 127.0.0.1. Browsers say where a request comes from, and that has to be here.
  */
-function checkOrigin(request: FastifyRequest, address: URL | undefined): void {
+function checkOrigin(request: FastifyRequest): void {
   const host = request.headers.host?.toLowerCase() ?? '';
-  const isOwnHost = address ? host === address.host : LOCAL_NAMES.includes(host.replace(/:\d+$/, ''));
-  if (!isOwnHost) {
-    const where = address ? 'its own address' : 'the address that evdnt printed';
-    throw new ApiError(403, 'forbidden', `Open the dashboard at ${where}.`);
+  if (!LOCAL_NAMES.includes(host.replace(/:\d+$/, ''))) {
+    throw new ApiError(403, 'forbidden', 'Open the dashboard at the address that evdnt printed.');
   }
   const site = request.headers['sec-fetch-site'];
-  const isForeignApiCall =
-    site !== undefined &&
-    site !== 'same-origin' &&
-    site !== 'none' &&
-    request.routeOptions.url?.startsWith('/api') === true;
+  const isForeignSite = site !== undefined && site !== 'same-origin' && site !== 'none';
+  const isForeignApiCall = isForeignSite && request.routeOptions.url?.startsWith('/api') === true;
   const { origin } = request.headers;
-  const isOwnOrigin = origin === undefined || origin.toLowerCase() === (address?.origin ?? `http://${host}`);
-  if (isForeignApiCall || !isOwnOrigin) {
+  const isForeignOrigin = origin !== undefined && origin.toLowerCase() !== `http://${host}`;
+  if (isForeignApiCall || isForeignOrigin) {
     throw new ApiError(403, 'forbidden', 'Other websites may not use the dashboard.');
   }
 }
 
-function addLogin(app: FastifyInstance, db: Database, sessions: Sessions, ipHeader: string | undefined): void {
-  const guard = new LoginGuard(db, sessions);
-  const blocked = (reply: FastifyReply, seconds: number) => {
-    reply.header('retry-after', seconds);
-    const minutes = Math.ceil(seconds / 60);
-    const wait = `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
-    return new ApiError(429, 'too_many_tries', `Too many tries. Wait ${wait}, then try again.`);
-  };
-  const cookieOptions = { path: '/', httpOnly: true, secure: true, sameSite: 'lax' } as const;
-
-  app.post('/api/login', async (request, reply) => {
-    reply.header('cache-control', 'no-store');
-    const { password } = schemas.loginSchema.parse(request.body);
-    const address = visitorAddress(request, ipHeader);
-    const { left, seconds } = await guard.take(address);
-    if (seconds > 0) throw blocked(reply, seconds);
-    if (!sessions.isPassword(password)) {
-      if (left === 0) throw blocked(reply, BLOCK_SECONDS);
-      const text = `Wrong password. ${left} ${left === 1 ? 'try' : 'tries'} left.`;
-      throw new ApiError(401, 'wrong_password', text, left);
-    }
-    await guard.clear(address);
-    reply.setCookie(SESSION_COOKIE, sessions.create(), { ...cookieOptions, maxAge: SESSION_SECONDS });
-    return { ok: true };
-  });
-
-  app.post('/api/logout', async (_request, reply) => {
-    reply.header('cache-control', 'no-store');
-    reply.clearCookie(SESSION_COOKIE, cookieOptions);
-    return { ok: true };
-  });
-}
-
-const VERSION_CHECK_MS = 60_000;
-
-/** Stops the API while a newer evdnt on a laptop has changed the database, instead of misreading it. */
-function versionGuard(db: Database): () => Promise<void> {
-  let checkedAt = 0;
-  return async () => {
-    if (Date.now() - checkedAt < VERSION_CHECK_MS) return;
-    if (await isDatabaseNewer(db)) {
-      throw new ApiError(
-        503,
-        'old_version',
-        'Your laptop has a newer evdnt than this page, so the page has to be updated first. Your log is safe.',
-      );
-    }
-    checkedAt = Date.now();
-  };
-}
-
-function addRoutes(
-  api: FastifyInstance,
-  db: Database,
-  editor: Editor,
-  writer: ReportWriter,
-  canLogOut: boolean,
-): void {
+function addRoutes(api: FastifyInstance, db: Database, editor: Editor, writer: ReportWriter): void {
   api.get('/status', async (request): Promise<StatusReply> => {
     schemas.noQuery.parse(request.query);
-    return { ...(await log.getStatus(db)), canLogOut };
+    return log.getStatus(db);
   });
 
   api.get('/days', async (request): Promise<DaysReply> => log.getDays(db, schemas.daysQuery.parse(request.query)));

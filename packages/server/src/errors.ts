@@ -9,7 +9,6 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: ErrorCode,
     message: string,
-    readonly triesLeft?: number,
   ) {
     super(message);
   }
@@ -20,9 +19,9 @@ export const notFound = (what: string) => new ApiError(404, 'not_found', `${what
 /** Turns any error into a clear reply. Unexpected ones go to `report`, never to the browser. */
 export function errorHandler(report: (message: string) => void) {
   return (error: FastifyError | Error, request: FastifyRequest, reply: FastifyReply) => {
-    const { status, code, message, triesLeft } = toApiError(error);
+    const { status, code, message } = toApiError(error);
     if (status === 500) report(`${request.method} ${request.routeOptions.url ?? 'request'} failed: ${reasonOf(error)}`);
-    const body: ErrorReply = { error: { code, message, ...(triesLeft !== undefined && { triesLeft }) } };
+    const body: ErrorReply = { error: { code, message } };
     return reply.code(status).send(body);
   };
 }

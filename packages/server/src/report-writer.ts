@@ -1,12 +1,10 @@
 import {
   draftReport,
   findReport,
-  isRequested,
   localDate,
   periodName,
   reasonOf,
   reportVersion,
-  requestReport,
   saveReport,
   type AiProvider,
   type Database,
@@ -32,7 +30,7 @@ export class ReportWriter {
   constructor(
     private readonly db: Database,
     private readonly editor: Editor,
-    private readonly ai: AiProvider | undefined,
+    private readonly ai: AiProvider,
     private readonly lock: () => Promise<() => void>,
     private readonly onError: (message: string) => void,
   ) {}
@@ -42,11 +40,10 @@ export class ReportWriter {
     const jobs = new Map(this.#jobs);
     const report = await log.getReport(this.db, query);
     const job = jobs.get(keyOf(report));
-    const isWaiting = !job && (await isRequested(this.db, report));
-    return { ...report, writing: job ?? { state: isWaiting ? 'requested' : 'idle' } };
+    return { ...report, writing: job ?? { state: 'idle' } };
   }
 
-  /** Returns as soon as the work has begun, or has been asked for. */
+  /** Returns as soon as the work has begun. */
   async start(target: ReportTarget, replaceEdits = false): Promise<void> {
     const { items } = await log.getReport(this.db, { period: target.period, date: target.start });
     if (items === 0) throw new ApiError(400, 'bad_request', `There are no entries for ${periodName(target)}.`);
@@ -55,17 +52,12 @@ export class ReportWriter {
       throw new ApiError(409, 'edited', 'This report has your own edits. Confirm that they can be replaced.');
     }
     const replace = report?.edited ? reportVersion(report) : undefined;
-    if (!this.ai) {
-      await this.editor.write((tx) => requestReport(tx, { ...target, replace }));
-      return;
-    }
     // Nothing is awaited between this check and the mark, so two clicks start one job.
     const key = keyOf(target);
     if (this.#jobs.get(key)?.state === 'running') return;
     this.#jobs.set(key, { state: 'running' });
-    const { ai } = this;
     this.#last = this.#last.then(async () => {
-      const reason = await this.#write(ai, target, replace).catch((error: unknown) => {
+      const reason = await this.#write(target, replace).catch((error: unknown) => {
         if (!this.#isStopped) this.onError(`Writing a report failed: ${reasonOf(error)}`);
         return reasonOf(error);
       });
@@ -75,11 +67,11 @@ export class ReportWriter {
   }
 
   /** Returns why it did not work, if so. */
-  async #write(ai: AiProvider, target: ReportTarget, replace: string | undefined): Promise<string | undefined> {
+  async #write(target: ReportTarget, replace: string | undefined): Promise<string | undefined> {
     if (this.#isStopped) return 'evdnt was stopped.';
     const release = await this.lock();
     try {
-      const result = await draftReport(this.db, ai, target, localDate(new Date()));
+      const result = await draftReport(this.db, this.ai, target, localDate(new Date()));
       if (this.#isStopped) return 'evdnt was stopped.';
       if (result.status === 'empty') return 'Its entries are gone.';
       if (result.status === 'failed') return reasonOf(new Error(result.reason));
@@ -92,7 +84,7 @@ export class ReportWriter {
 
   async stop(): Promise<void> {
     this.#isStopped = true;
-    this.ai?.stop?.();
+    this.ai.stop?.();
     await this.#last;
   }
 }

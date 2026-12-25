@@ -1,6 +1,4 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { runDaily, runDoctor, type Check } from '../src/index';
@@ -8,7 +6,6 @@ import { createHome, fail, mockAi } from './daily-setup';
 
 let home: ReturnType<typeof createHome>;
 let ai: ReturnType<typeof mockAi>;
-let server: Server | undefined;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -18,8 +15,6 @@ beforeEach(() => {
   home.prompt('a', 'shop', '2026-03-10 10:00', 'work');
 });
 afterEach(() => {
-  server?.close();
-  server = undefined;
   vi.useRealTimers();
   vi.unstubAllEnvs();
   home.remove();
@@ -68,7 +63,7 @@ test('an old Node.js', async () => {
 
 describe('config', () => {
   test('broken: the checks that need it are skipped', async () => {
-    home.write('.evdnt/config.json', '{"password": "hush" ');
+    home.write('.evdnt/config.json', '{"apiKey": "hush" ');
     const lines = bad(await doctor());
     expect(lines[0]).toMatch(/^problem Config: .*config\.json is not valid JSON\. Fix line 1/);
     expect(lines.slice(1).every((l) => l.startsWith('skipped'))).toBe(true);
@@ -86,35 +81,6 @@ describe('database', () => {
   test('damaged', async () => {
     home.write('.evdnt/evdnt.db', 'not a database, '.repeat(100));
     expect(await only('Database')).toMatch(/^problem: .* is damaged\. .*mv ~\/\.evdnt\/evdnt\.db /);
-  });
-
-  async function serve(status: number | undefined) {
-    server = createServer((_, response) => {
-      if (status) response.writeHead(status).end('no');
-    });
-    await new Promise<void>((done) => server!.listen(0, '127.0.0.1', done));
-    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  }
-
-  test('a refused token is not printed', async () => {
-    config({ databaseUrl: await serve(401), databaseAuthToken: 'hush-hush' });
-    const checks = await doctor();
-    expect(bad(checks)[0]).toMatch(/^problem Database: .*refused the token.*databaseAuthToken/);
-    expect(JSON.stringify(checks)).not.toContain('hush');
-  });
-
-  test('no answer', async () => {
-    config({ databaseUrl: await serve(undefined) });
-    expect(await only('Database', { timeoutMs: 100 })).toMatch(/^problem: .*does not answer/);
-    vi.stubEnv('DATABASE_URL', 'http://127.0.0.1:1');
-    expect(await only('Database')).toMatch(/^problem: .*does not answer.*in the environment/);
-  });
-
-  test('an invalid URL', async () => {
-    config({ databaseUrl: 'nonsense://x?authToken=hush' });
-    const line = await only('Database');
-    expect(line).toMatch(/^problem: .*not valid/);
-    expect(line).not.toContain('hush');
   });
 });
 

@@ -34,9 +34,7 @@ export function createHome() {
   vi.stubEnv('TZ', 'America/New_York');
   vi.stubEnv('HOME', home);
   vi.stubEnv('USERPROFILE', home);
-  vi.stubEnv('DATABASE_URL', '');
-  vi.stubEnv('DATABASE_AUTH_TOKEN', '');
-  for (const name of ['EVDNT_HOME', 'EVDNT_AI', 'EVDNT_PASSWORD', 'CLAUDE_CONFIG_DIR']) vi.stubEnv(name, '');
+  for (const name of ['EVDNT_HOME', 'EVDNT_AI', 'CLAUDE_CONFIG_DIR']) vi.stubEnv(name, '');
   vi.stubEnv('GIT_CONFIG_GLOBAL', join(home, '.gitconfig'));
   vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
   write('.gitconfig', `[user]\n\tname = Me\n\temail = ${EMAIL}\n`);

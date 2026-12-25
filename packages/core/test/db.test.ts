@@ -24,8 +24,6 @@ beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), 'evdnt test-'));
   vi.stubEnv('HOME', home);
   vi.stubEnv('USERPROFILE', home);
-  vi.stubEnv('DATABASE_URL', '');
-  vi.stubEnv('DATABASE_AUTH_TOKEN', '');
   expect(homedir()).toBe(home);
   db = await openDatabase();
 });
@@ -205,13 +203,6 @@ test('the default database is in ~/.evdnt, readable by the owner only', () => {
   if (process.platform !== 'win32') {
     expect(statSync(join(home, '.evdnt')).mode & 0o777).toBe(0o700);
   }
-});
-
-test('DATABASE_URL overrides the default and may use ~', async () => {
-  vi.stubEnv('DATABASE_URL', 'file:~/elsewhere/log.db');
-  const other = await openDatabase();
-  other.$client.close();
-  expect(statSync(join(home, 'elsewhere', 'log.db')).isFile()).toBe(true);
 });
 
 test('ids are UUIDv7 and sort by creation order', () => {

@@ -1,16 +1,15 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { commits, days, openDatabase, projects, workItems, type Database } from '@evdnt/core';
 
 export async function createDatabase() {
   const folder = mkdtempSync(join(tmpdir(), 'evdnt-server-'));
-  const url = pathToFileURL(join(folder, 'test.db')).href;
-  const db = await openDatabase({ url });
+  const file = join(folder, 'test.db');
+  const db = await openDatabase(file);
   return {
     db,
-    url,
+    file,
     folder,
     remove() {
       db.$client.close();

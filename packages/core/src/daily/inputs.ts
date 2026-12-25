@@ -22,8 +22,8 @@ export interface DayInput {
   /** Read from this laptop now, to be saved. Commit messages are redacted. */
   captured: SessionOfDay[];
   newCommits: Commit[];
-  /** `captured` and `newCommits`, plus what is only in the database: work from another laptop, or
-   * from transcripts that are gone. */
+  /** `captured` and `newCommits`, plus what is only in the database, from
+   * transcripts that are gone. */
   sessions: { key: string; startedAt: Date; text: string }[];
   commits: { committedAt: Date; message: string }[];
   hash: string;
@@ -64,7 +64,7 @@ export async function findChangedDays(
 
   const losing = new Set<string>();
   const now = new Map(captured.map((c) => [sessionKey(c.session), c]));
-  // A day of margin, because another laptop can be in another time zone.
+  // A day of margin, because the laptop can have changed its time zone.
   const margin = 24 * 3600_000;
   const saved = await db
     .select()

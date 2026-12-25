@@ -22,6 +22,13 @@
       "when": 1798172620644,
       "tag": "0002_login_tries",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1798174783030,
+      "tag": "0003_drop_login_tries",
+      "breakpoints": true
     }
   ]
 }

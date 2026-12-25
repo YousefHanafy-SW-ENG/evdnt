@@ -23,13 +23,6 @@ export function WritingNote({ writing, isOutdated, isEdited, onRetry }: WritingN
       </Note>
     );
   }
-  if (writing.state === 'requested') {
-    return (
-      <Note>
-        <p>Your request is saved. The report will be ready after the next evdnt on your laptop.</p>
-      </Note>
-    );
-  }
   if (writing.state === 'failed') {
     return (
       <Note>

@@ -1,6 +1,6 @@
 import { redact, REPORT_PERIODS, WORK_ITEM_TYPES } from '@evdnt/core';
 import { z } from 'zod';
-import type { GenerateRequest, ItemPatch, LoginRequest, ProjectPatch, ReportPatch } from './types';
+import type { GenerateRequest, ItemPatch, ProjectPatch, ReportPatch } from './types';
 
 /** Text typed by hand gets the same redaction as everything else evdnt saves. */
 const text = (max: number) =>
@@ -65,8 +65,6 @@ export const generateSchema: z.ZodType<GenerateRequest> = z.strictObject({
   replaceEdits: z.boolean().optional(),
 });
 export const periodParams = z.strictObject({ period });
-
-export const loginSchema: z.ZodType<LoginRequest> = z.strictObject({ password: z.string().max(1000) });
 
 const flag = z.enum(['true', 'false']).transform((value) => value === 'true');
 const name = z.string().trim().min(1).max(200);

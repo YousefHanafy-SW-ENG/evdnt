@@ -15,24 +15,18 @@ import type {
   StatusReply,
   WorkItem,
 } from '@evdnt/server/types';
-import { setAccess } from './access';
 
 /** An answer from the server that is not a success. The message is meant for the user. */
 export class ApiError extends Error {
   readonly status: number;
   readonly code: ErrorCode | undefined;
-  /** Seconds to wait before the next try, if the server said so. */
-  readonly retryAfter: number | undefined;
 
-  constructor(status: number, message: string, code?: ErrorCode, retryAfter?: number) {
+  constructor(status: number, message: string, code?: ErrorCode) {
     super(message);
     this.status = status;
     this.code = code;
-    this.retryAfter = retryAfter;
   }
 }
-
-export const isOnThisComputer = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let reply: Response;
@@ -40,16 +34,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     reply = await fetch(`/api${path}`, init);
   } catch (error) {
     if (init?.signal?.aborted) throw error;
-    const fix = isOnThisComputer ? 'Run evdnt in your terminal' : 'Check your internet connection';
-    throw new ApiError(0, `evdnt does not answer. ${fix}, then try again.`);
+    throw new ApiError(0, 'evdnt does not answer. Run evdnt in your terminal, then try again.');
   }
   const body: unknown = await reply.json().catch(() => undefined);
   if (!reply.ok || body === undefined) {
     const { message, code } = (body as ErrorReply | undefined)?.error ?? {};
-    if (code === 'not_logged_in') setAccess({ state: 'login' });
-    if (code === 'old_version') setAccess({ state: 'old_version', message: message! });
-    const retryAfter = Number(reply.headers.get('retry-after')) || undefined;
-    throw new ApiError(reply.status, message ?? 'The server sent something unexpected. Try again.', code, retryAfter);
+    throw new ApiError(reply.status, message ?? 'The server sent something unexpected. Try again.', code);
   }
   return body as T;
 }
@@ -110,7 +100,3 @@ export const generateReport = (period: ReportPeriod, date: string, replaceEdits:
 
 export const patchReport = (id: string, changes: ReportPatch) =>
   send<ReportReply>('PATCH', `/reports/${encodeURIComponent(id)}`, changes);
-
-export const logIn = (password: string) => send<{ ok: true }>('POST', '/login', { password });
-
-export const logOut = () => send<{ ok: true }>('POST', '/logout', {});

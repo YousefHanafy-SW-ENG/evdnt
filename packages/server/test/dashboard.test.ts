@@ -1,6 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { databaseId } from '@evdnt/core';
+import { mockAi } from '../../core/test/daily-setup';
 import { runDashboard } from '../src/dashboard';
 import { addSampleData } from '../src/demo/sample-data';
 import { createServer as createApi, startServer } from '../src/server';
@@ -21,7 +22,8 @@ const listen = (server: Server, host: string, onPort: number) =>
   });
 const run = (untilStopped: () => Promise<void> = async () => {}) =>
   runDashboard({
-    databaseUrl: database.url,
+    databaseFile: database.file,
+    ai: mockAi(),
     webFolder: database.folder,
     port,
     openBrowser: (url) => opened.push(url),
@@ -53,8 +55,8 @@ test('starts, opens the browser, and frees the port when stopped', async () => {
   await expect(fetch(`http://127.0.0.1:${port}/api/days`)).rejects.toThrow();
 });
 
-test.each([undefined, 'a password'])('reuses a dashboard with the same database (password: %s)', async (password) => {
-  const { app } = await startServer({ db: database.db, password, databaseId: databaseId(database.url), port });
+test('reuses a dashboard with the same database', async () => {
+  const { app } = await startServer({ db: database.db, ai: mockAi(), databaseId: databaseId(database.file), port });
   cleanups.push(() => app.close());
   const untilStopped = vi.fn(async () => {});
   await run(untilStopped);
@@ -70,7 +72,7 @@ test.each(['127.0.0.1', '::1'])('takes the next port when another program uses i
 });
 
 test('takes the next port when a dashboard shows another database', async () => {
-  const { app } = await startServer({ db: database.db, databaseId: 'other', port });
+  const { app } = await startServer({ db: database.db, ai: mockAi(), databaseId: 'other', port });
   cleanups.push(() => app.close());
   await run();
   expect(Number(opened[0]!.split(':').at(-1))).toBeGreaterThan(port);
@@ -78,7 +80,7 @@ test('takes the next port when a dashboard shows another database', async () => 
 
 test('the demo has the numbers of the design', async () => {
   await addSampleData(database.db);
-  const app = await createApi({ db: database.db });
+  const app = await createApi({ db: database.db, ai: mockAi() });
   cleanups.push(() => app.close());
   const get = async (url: string) => (await app.inject({ url, headers: { host: 'localhost' } })).json();
   const count = (list: { name?: string; project?: { name: string }; items: number }[]) =>

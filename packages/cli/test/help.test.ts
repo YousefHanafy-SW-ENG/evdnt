@@ -10,14 +10,13 @@ function listedCommands(showExtras: boolean): string[] {
   return section.split('\n').map((line) => line.trim().split(/\s{2,}/)[0] ?? '');
 }
 
-test('--help lists exactly the three main commands', () => {
-  expect(listedCommands(false)).toEqual(['evdnt', 'evdnt online', 'evdnt doctor']);
+test('--help lists exactly the two main commands', () => {
+  expect(listedCommands(false)).toEqual(['evdnt', 'evdnt doctor']);
 });
 
 test('--help --all adds the extras', () => {
   expect(listedCommands(true)).toEqual([
     'evdnt',
-    'evdnt online',
     'evdnt doctor',
     'evdnt folder <path> <label>',
     'evdnt email <address>',

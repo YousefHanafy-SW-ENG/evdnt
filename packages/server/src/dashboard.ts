@@ -7,13 +7,11 @@ const FIRST_PORT = 4000;
 const PORTS_TO_TRY = 50;
 
 export interface DashboardOptions {
-  /** The database to show. Undefined for the default file. */
-  databaseUrl?: string;
-  databaseAuthToken?: string;
-  password?: string;
+  /** The database to show. Defaults to the user's own. */
+  databaseFile?: string;
   webFolder: string;
   /** See `ServerOptions`. */
-  ai?: AiProvider;
+  ai: AiProvider;
   lock?: () => Promise<() => void>;
   port?: number;
   openBrowser?: (url: string) => void;
@@ -23,11 +21,11 @@ export interface DashboardOptions {
 
 /** Shows the dashboard in the browser until Ctrl+C, or opens the one that already runs. */
 export async function runDashboard(options: DashboardOptions): Promise<void> {
-  const { password, webFolder, ai, lock, port: firstPort = FIRST_PORT } = options;
+  const { databaseFile, webFolder, ai, lock, port: firstPort = FIRST_PORT } = options;
   const { openBrowser = openInBrowser, untilStopped = untilInterrupted } = options;
-  const db = await openDatabase({ url: options.databaseUrl, authToken: options.databaseAuthToken });
+  const db = await openDatabase(databaseFile);
   try {
-    const id = databaseId(options.databaseUrl);
+    const id = databaseId(databaseFile);
     for (let port = firstPort; port < firstPort + PORTS_TO_TRY; port++) {
       const url = `http://localhost:${port}`;
       const state = await checkPort(port, id);
@@ -38,7 +36,7 @@ export async function runDashboard(options: DashboardOptions): Promise<void> {
         return;
       }
       const onError = (message: string) => console.error(`! ${message}`);
-      const server = await startServer({ db, password, webFolder, ai, lock, databaseId: id, port, onError }).catch(
+      const server = await startServer({ db, webFolder, ai, lock, databaseId: id, port, onError }).catch(
         (error: NodeJS.ErrnoException) => {
           // Taken since the check.
           if (error.code === 'EADDRINUSE') return undefined;
@@ -60,15 +58,6 @@ export async function runDashboard(options: DashboardOptions): Promise<void> {
     db.$client.close();
   }
   throw new Error(`Ports ${firstPort} to ${firstPort + PORTS_TO_TRY - 1} are all in use. Close a program and try again.`);
-}
-
-/** The address of a dashboard that shows this database on this laptop now, if there is one. */
-export async function findOpenDashboard(databaseUrl: string | undefined): Promise<string | undefined> {
-  const id = databaseId(databaseUrl);
-  for (let port = FIRST_PORT; port < FIRST_PORT + PORTS_TO_TRY; port++) {
-    if ((await checkPort(port, id)) === 'same') return `http://localhost:${port}`;
-  }
-  return undefined;
 }
 
 /** Whether a port is free, shows this database already, or belongs to something else. */
@@ -100,7 +89,7 @@ function isTaken(host: string, port: number): Promise<boolean> {
   });
 }
 
-export function openInBrowser(url: string): void {
+function openInBrowser(url: string): void {
   const [command, args] =
     process.platform === 'darwin'
       ? (['open', [url]] as const)
@@ -111,7 +100,7 @@ export function openInBrowser(url: string): void {
   spawn(command, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
 }
 
-export function untilInterrupted(): Promise<void> {
+function untilInterrupted(): Promise<void> {
   return new Promise((resolve) => {
     const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
     const stop = () => {
