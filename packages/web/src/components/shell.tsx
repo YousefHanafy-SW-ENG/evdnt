@@ -6,16 +6,23 @@ import {
   Ellipsis,
   FileText,
   Folder,
+  LogOut,
   Mic,
   Search,
   type LucideIcon,
 } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { toast } from 'sonner';
 import { SearchDialog, useSearchShortcut } from '@/search/search-dialog';
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
+import { AccessGate } from '@/login/access-gate';
+import { setAccess } from '@/lib/access';
+import { logOut } from '@/lib/api';
 import { lastRunText } from '@/lib/dates';
 import { useStatus } from '@/lib/queries';
 import { cn } from '@/lib/utils';
+import { Logo } from './logo';
 import { ThemeMenu } from './theme-menu';
 import { Button } from './ui/button';
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from './ui/sheet';
@@ -41,6 +48,14 @@ const SHORTCUT = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘K' : 'Ctrl K'
 
 /** What stays around every screen: the sidebar, or the top bar and the tabs on phones. */
 export function Shell() {
+  return (
+    <AccessGate>
+      <Layout />
+    </AccessGate>
+  );
+}
+
+function Layout() {
   const [isSearching, setIsSearching] = useState(false);
   useSearchShortcut(() => setIsSearching(true));
   return (
@@ -54,7 +69,7 @@ export function Shell() {
       <header className="sticky top-0 flex shrink-0 bg-background desktop:h-dvh desktop:w-58 desktop:flex-col desktop:gap-[18px] desktop:overflow-y-auto desktop:border-r desktop:px-3.5 desktop:py-5 phone:z-10 phone:border-b phone:py-2 phone:pr-3.5 phone:pl-2">
         <div className="flex flex-1 items-center justify-between desktop:flex-none">
           <Link to="/" className="flex min-h-11 items-center gap-2.5 rounded-[10px] px-2.5 text-xl font-[650]">
-            <Logo />
+            <Logo className="h-[37px] w-[25px]" />
             evdnt
           </Link>
           <ThemeMenu />
@@ -73,7 +88,10 @@ export function Shell() {
             <MenuLink key={screen.path} screen={screen} />
           ))}
         </nav>
-        <LastRun className="mx-3 mt-auto mb-1 flex items-center gap-2 phone:hidden" />
+        <div className="mt-auto flex flex-col gap-2 phone:hidden">
+          <LogOutButton />
+          <LastRun className="mx-3 mb-1 flex items-center gap-2" />
+        </div>
       </header>
       <main
         id="content"
@@ -88,15 +106,8 @@ export function Shell() {
   );
 }
 
-/** Both files are on the page and CSS shows one, so the right one is there from the first paint. */
-function Logo() {
-  return (
-    <>
-      <img src="/logo-light.svg" alt="" width={25} height={37} className="h-[37px] w-[25px] dark:hidden" />
-      <img src="/logo-dark.svg" alt="" width={25} height={37} className="hidden h-[37px] w-[25px] dark:block" />
-    </>
-  );
-}
+const MENU_ITEM =
+  'flex min-h-11 items-center gap-3 rounded-[10px] px-3 font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-[current=page]:bg-accent aria-[current=page]:text-foreground';
 
 function MenuLink({ screen, onClick, isLarge }: { screen: Screen; onClick?: () => void; isLarge?: boolean }) {
   const { path, name, icon: Icon } = screen;
@@ -105,10 +116,7 @@ function MenuLink({ screen, onClick, isLarge }: { screen: Screen; onClick?: () =
       to={path}
       end
       onClick={onClick}
-      className={cn(
-        'flex min-h-11 items-center gap-3 rounded-[10px] px-3 font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-[current=page]:bg-accent aria-[current=page]:text-foreground',
-        isLarge && 'min-h-[54px]',
-      )}
+      className={cn(MENU_ITEM, isLarge && 'min-h-[54px]')}
     >
       <Icon size={isLarge ? 22 : 18} strokeWidth={1.75} aria-hidden />
       {name}
@@ -149,10 +157,35 @@ function TabBar() {
               <MenuLink key={screen.path} screen={screen} isLarge onClick={() => setIsOpen(false)} />
             ))}
           </nav>
+          <LogOutButton isLarge />
           <LastRun className="mx-3 mt-2.5" isPlain />
         </SheetContent>
       </Sheet>
     </nav>
+  );
+}
+
+/** Only on a page with a password. */
+function LogOutButton({ isLarge }: { isLarge?: boolean }) {
+  const { data } = useStatus();
+  const client = useQueryClient();
+  if (!data?.canLogOut) return null;
+  const leave = async () => {
+    try {
+      await logOut();
+    } catch (error) {
+      toast.error(`Not logged out. ${(error as Error).message}`);
+      return;
+    }
+    setAccess({ state: 'login' });
+    // Nothing of the log stays in the memory of the page.
+    client.clear();
+  };
+  return (
+    <button type="button" onClick={leave} className={cn(MENU_ITEM, 'w-full cursor-pointer', isLarge && 'min-h-[54px]')}>
+      <LogOut size={isLarge ? 22 : 18} strokeWidth={1.75} aria-hidden />
+      Log out
+    </button>
   );
 }
 

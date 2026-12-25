@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, realpathSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createClient } from '@libsql/client';
@@ -39,6 +39,10 @@ export function databaseId(url = process.env.DATABASE_URL): string {
 
 /** How long to wait for another evdnt that is writing, such as the dashboard during a run. */
 const BUSY_TIMEOUT_MS = 5000;
+/** For one answer of an online database. */
+const ONLINE_TIMEOUT_MS = 30_000;
+
+const fetchInTime = (request: Request) => fetch(request, { signal: AbortSignal.timeout(ONLINE_TIMEOUT_MS) });
 
 /** Connects without creating or changing any table. */
 export function connectDatabase(options: DatabaseOptions = {}) {
@@ -49,8 +53,32 @@ export function connectDatabase(options: DatabaseOptions = {}) {
     // A token from the environment is not for a database that was passed in.
     authToken: options.authToken || (options.url ? undefined : process.env.DATABASE_AUTH_TOKEN) || undefined,
     timeout: BUSY_TIMEOUT_MS,
+    ...(databaseFile(url) === undefined && { fetch: fetchInTime }),
   });
   return drizzle(client, { schema });
+}
+
+/** A newer evdnt has changed the tables, so this one could misread or damage them. */
+export class NewerDatabaseError extends Error {
+  constructor() {
+    super('This log was saved by a newer evdnt. Update evdnt on this laptop, then try again.');
+  }
+}
+
+const newestMigration = () => {
+  const journal = readFileSync(join(migrationsFolder, 'meta/_journal.json'), 'utf8');
+  return Math.max(...(JSON.parse(journal) as { entries: { when: number }[] }).entries.map((e) => e.when));
+};
+
+/** Whether the database has migrations that this evdnt does not know. */
+export async function isDatabaseNewer(db: ReturnType<typeof connectDatabase>): Promise<boolean> {
+  try {
+    const { rows } = await db.$client.execute('select max(created_at) from __drizzle_migrations');
+    return Number(rows[0]?.[0] ?? 0) > newestMigration();
+  } catch (error) {
+    if (/no such table/i.test(String((error as Error).message))) return false;
+    throw error;
+  }
 }
 
 /** Opens the database and applies any missing migrations. Close it with `db.$client.close()`. */
@@ -61,6 +89,7 @@ export async function openDatabase(options: DatabaseOptions = {}) {
   }
   const db = connectDatabase(options);
   try {
+    if (await isDatabaseNewer(db)) throw new NewerDatabaseError();
     await migrate(db, { migrationsFolder });
     return db;
   } catch (error) {

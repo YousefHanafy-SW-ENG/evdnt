@@ -1,5 +1,7 @@
 import { createHmac, scryptSync, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
+import { loginTries, type Database } from '@evdnt/core';
+import { eq, lte, or, sql } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
 
 export const SESSION_COOKIE = 'evdnt_session';
@@ -32,6 +34,11 @@ export class Sessions {
     return isSame(this.#sign(`password ${value.trim()}`), this.#password);
   }
 
+  /** To store something about a visitor without storing it as it is. */
+  hash(text: string): string {
+    return this.#sign(`visitor ${text}`);
+  }
+
   #sign(text: string): string {
     return createHmac('sha256', this.#key).update(text).digest('base64url');
   }
@@ -44,41 +51,51 @@ function isSame(a: string, b: string): boolean {
 
 const MAX_TRIES = 5;
 const BLOCK_MS = 15 * 60_000;
-/** Enough for any real use; keeps an attack from many addresses from filling the memory. */
-const MAX_ADDRESSES = 50_000;
 
-/** Counts wrong passwords per address, so guessing blocks only the one who guesses. */
+/**
+ * Counts wrong passwords per address, so guessing blocks only the one who guesses. The counts are in
+ * the database: a free server restarts often, and that must not give new tries.
+ */
 export class LoginGuard {
-  readonly #tries = new Map<string, { count: number; until: number }>();
+  constructor(
+    private readonly db: Database,
+    private readonly sessions: Sessions,
+  ) {}
 
-  /** Seconds until this address may try again, or 0. */
-  blockedFor(address: string): number {
-    const entry = this.#current(address);
-    return entry && entry.count >= MAX_TRIES ? Math.ceil((entry.until - Date.now()) / 1000) : 0;
+  /**
+   * Takes one try, before the password is looked at, so that tries sent at the same time are all
+   * counted. `left` is what remains if this one is wrong; `seconds` is set when there was no try left.
+   */
+  async take(address: string): Promise<{ left: number; seconds: number }> {
+    const now = Date.now();
+    const visitor = this.sessions.hash(address);
+    const isOver = sql`${loginTries.until} <= ${now}`;
+    // One statement, so the database counts right, also with several requests at once. A blocked
+    // visitor who goes on is not blocked for longer.
+    const [row] = await this.db
+      .insert(loginTries)
+      .values({ visitor, count: 1, until: new Date(now + BLOCK_MS) })
+      .onConflictDoUpdate({
+        target: loginTries.visitor,
+        set: {
+          count: sql`case when ${isOver} then 1 else ${loginTries.count} + 1 end`,
+          until: sql`case when ${isOver} or ${loginTries.count} < ${MAX_TRIES} then ${now + BLOCK_MS} else ${loginTries.until} end`,
+        },
+      })
+      .returning();
+    const { count, until } = row!;
+    const isBlocked = count > MAX_TRIES;
+    return { left: Math.max(0, MAX_TRIES - count), seconds: isBlocked ? Math.ceil((until.getTime() - now) / 1000) : 0 };
   }
 
-  /** Returns how many tries are left. */
-  addFailure(address: string): number {
-    const count = (this.#current(address)?.count ?? 0) + 1;
-    // Set again, so that the map stays in order of the last try.
-    this.#tries.delete(address);
-    this.#tries.set(address, { count, until: Date.now() + BLOCK_MS });
-    for (const [key, { until }] of this.#tries) {
-      if (until > Date.now() && this.#tries.size <= MAX_ADDRESSES) break;
-      this.#tries.delete(key);
-    }
-    return Math.max(0, MAX_TRIES - count);
-  }
-
-  clear(address: string): void {
-    this.#tries.delete(address);
-  }
-
-  #current(address: string) {
-    const entry = this.#tries.get(address);
-    return entry && entry.until > Date.now() ? entry : undefined;
+  /** After the right password. Old tries of others go too, so the table stays small. */
+  async clear(address: string): Promise<void> {
+    const isOwn = eq(loginTries.visitor, this.sessions.hash(address));
+    await this.db.delete(loginTries).where(or(isOwn, lte(loginTries.until, new Date())));
   }
 }
+
+export const BLOCK_SECONDS = BLOCK_MS / 1000;
 
 /**
  * The header in which the hosting proxy puts the visitor's address, if there is one. It has to be a
@@ -88,6 +105,8 @@ export class LoginGuard {
 export function findIpHeader(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const custom = env.EVDNT_IP_HEADER?.trim().toLowerCase();
   if (custom) return custom;
+  // All public traffic to Render comes through Cloudflare, which refuses visitors who send this themselves.
+  if (env.RENDER === 'true') return 'cf-connecting-ip';
   if (env.RAILWAY_ENVIRONMENT_ID || env.RAILWAY_ENVIRONMENT_NAME) return 'x-real-ip';
   if (env.FLY_APP_NAME) return 'fly-client-ip';
   return undefined;

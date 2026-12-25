@@ -15,6 +15,13 @@
       "when": 1798171812717,
       "tag": "0001_report_parts",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1798172620644,
+      "tag": "0002_login_tries",
+      "breakpoints": true
     }
   ]
 }

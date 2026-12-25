@@ -1,0 +1,12 @@
+# The online dashboard on your own server: cp .env.example .env, fill it in, then docker compose up -d
+services:
+  evdnt:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PORT: 10000
+    ports:
+      # Only for a proxy on the same machine, such as Caddy, which adds https. Without https, browsers
+      # do not keep the login.
+      - 127.0.0.1:10000:10000

@@ -1,0 +1,17 @@
+# One free web service on Render, see "Going online" in README.md.
+# https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: evdnt
+    runtime: docker
+    plan: free
+    region: frankfurt
+    healthCheckPath: /healthz
+    envVars:
+      # Render asks for these once. Never write their values in this file.
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_AUTH_TOKEN
+        sync: false
+      - key: EVDNT_PASSWORD
+        sync: false

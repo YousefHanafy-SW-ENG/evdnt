@@ -233,6 +233,8 @@ export interface StatusReply {
   lastRunAt: string | null;
   /** How many project days still wait for their text. */
   unfinishedDays: number;
+  /** Whether there is a password, and so a login. */
+  canLogOut: boolean;
 }
 
 /** `POST /api/login`. Replies `{ ok: true }` and sets the session cookie. */
@@ -248,6 +250,8 @@ export type ErrorCode =
   | 'forbidden'
   | 'not_found'
   | 'busy'
+  /** The database was changed by a newer evdnt than this server. */
+  | 'old_version'
   /** The report has edits, and replacing them was not confirmed. */
   | 'edited'
   | 'internal';

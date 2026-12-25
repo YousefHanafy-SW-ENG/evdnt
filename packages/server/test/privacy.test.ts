@@ -2,7 +2,9 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { loginTries } from '@evdnt/core';
 import { findIpHeader } from '../src/auth';
+import { findAddress } from '../src/online';
 import { createServer, startServer, type ServerOptions } from '../src/server';
 import { addProject, createDatabase } from './setup';
 
@@ -17,7 +19,7 @@ const create = async (options: Partial<ServerOptions> = {}) => {
   return app;
 };
 const createOnline = (options: Partial<ServerOptions> = {}) =>
-  create({ host: '0.0.0.0', password: PASSWORD, ...options });
+  create({ host: '0.0.0.0', password: PASSWORD, address: 'https://log.example.com', ...options });
 
 const login = (app: FastifyInstance, password: string, over: { ip?: string; headers?: object } = {}) =>
   app.inject({
@@ -28,7 +30,8 @@ const login = (app: FastifyInstance, password: string, over: { ip?: string; head
     payload: { password },
   });
 const cookieOf = (reply: Awaited<ReturnType<typeof login>>) => `evdnt_session=${reply.cookies[0]!.value}`;
-const status = async (app: FastifyInstance, url: string, headers: object = {}, method: 'GET' | 'PATCH' | 'POST' | 'POST' = 'GET') =>
+const online = { host: 'log.example.com' };
+const status = async (app: FastifyInstance, url: string, headers: object = {}, method: 'GET' | 'PATCH' | 'POST' = 'GET') =>
   (await app.inject({ method, url, headers: { host: 'localhost:4000', ...headers }, ...(method === 'PATCH' && { payload: { star: true } }) })).statusCode;
 
 beforeEach(async () => {
@@ -52,6 +55,7 @@ test('it refuses to go online without a password, or with a short one', async ()
   await expect(create({ host: '::' })).rejects.toThrow('Set EVDNT_PASSWORD');
   await expect(create({ host: '0.0.0.0', password: 'x'.repeat(11) })).rejects.toThrow('at least 12');
   await createOnline({ password: 'x'.repeat(12) });
+  await expect(createOnline({ address: undefined })).rejects.toThrow('Set EVDNT_ADDRESS');
   await create({ password: 'short' });
 });
 
@@ -99,13 +103,13 @@ test('every API address except login needs a session', async () => {
     '/api/days', '/api/days/2026-12-02', '/api/items', `/api/items/${itemId}`, '/api/projects', '/api/reports',
     '/api/stats', '/api/search?q=cart', '/api/status', '/api/nothing', '/api/%64ays',
   ]) {
-    expect(await status(app, url), url).toBe(401);
+    expect(await status(app, url, online), url).toBe(401);
   }
-  expect(await status(app, `/api/items/${itemId}`, {}, 'PATCH')).toBe(401);
-  expect(await status(app, '/api/reports/month/generate', {}, 'POST')).toBe(401);
-  for (const url of ['//api/days', '/API/days']) expect(await status(app, url), url).toBe(404);
+  expect(await status(app, `/api/items/${itemId}`, online, 'PATCH')).toBe(401);
+  expect(await status(app, '/api/reports/month/generate', online, 'POST')).toBe(401);
+  for (const url of ['//api/days', '/API/days']) expect(await status(app, url, online), url).toBe(404);
   const cookie = cookieOf(await login(app, PASSWORD));
-  expect(await status(app, '/api/days', { cookie })).toBe(200);
+  expect(await status(app, '/api/days', { ...online, cookie })).toBe(200);
 });
 
 test('the session cookie is signed, HttpOnly, Secure, SameSite=Lax and lasts 30 days', async () => {
@@ -118,19 +122,19 @@ test('the session cookie is signed, HttpOnly, Secure, SameSite=Lax and lasts 30 
   const cookie = cookieOf(reply);
   const [expires, signature] = cookie.split('=')[1]!.split('.');
   for (const fake of [`${Number(expires) + 1}.${signature}`, `${expires}.`, `${expires}`, '', `${expires}.${signature}x`]) {
-    expect(await status(app, '/api/days', { cookie: `evdnt_session=${fake}` }), fake).toBe(401);
+    expect(await status(app, '/api/days', { ...online, cookie: `evdnt_session=${fake}` }), fake).toBe(401);
   }
   vi.setSystemTime(Date.now() + 29 * 24 * 3600_000);
-  expect(await status(app, '/api/days', { cookie })).toBe(200);
+  expect(await status(app, '/api/days', { ...online, cookie })).toBe(200);
   // The server checks the time too, because a copied cookie does not expire by itself.
   vi.setSystemTime(Date.now() + 2 * 24 * 3600_000);
-  expect(await status(app, '/api/days', { cookie })).toBe(401);
+  expect(await status(app, '/api/days', { ...online, cookie })).toBe(401);
 });
 
 test('a session survives a restart, but not a new password', async () => {
   const cookie = cookieOf(await login(await createOnline(), PASSWORD));
-  expect(await status(await createOnline(), '/api/days', { cookie })).toBe(200);
-  expect(await status(await createOnline({ password: 'another password' }), '/api/days', { cookie })).toBe(401);
+  expect(await status(await createOnline(), '/api/days', { ...online, cookie })).toBe(200);
+  expect(await status(await createOnline({ password: 'another password' }), '/api/days', { ...online, cookie })).toBe(401);
 });
 
 test('five wrong passwords block that address for 15 minutes, and only that one', async () => {
@@ -147,6 +151,54 @@ test('five wrong passwords block that address for 15 minutes, and only that one'
   expect((await login(app, PASSWORD)).statusCode).toBe(429);
   vi.setSystemTime(Date.now() + 1000);
   expect((await login(app, PASSWORD)).statusCode).toBe(200);
+});
+
+test('only the address of the page is accepted as Host and Origin', async () => {
+  const app = await createOnline();
+  for (const host of ['evil.com', 'localhost', 'log.example.com.evil.com', 'log.example.com:81', '']) {
+    expect(await status(app, '/api/days', { host }), host).toBe(403);
+    expect(await status(app, '/', { host, accept: 'text/html' }), host).toBe(403);
+    // Render asks under its own name whether the page is up.
+    expect(await status(app, '/healthz', { host }), host).toBe(200);
+  }
+  for (const origin of ['http://log.example.com', 'https://log.example.com:81', 'null']) {
+    const headers = { origin, 'sec-fetch-site': 'same-origin' };
+    expect((await login(app, PASSWORD, { headers })).statusCode, origin).toBe(403);
+  }
+});
+
+test('a restart does not give new tries, and no address is saved', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const first = await createOnline();
+  for (let i = 0; i < 5; i++) await login(first, 'wrong');
+  await first.close();
+  vi.setSystemTime(Date.now() + 4 * 60_000);
+  const reply = await login(await createOnline(), PASSWORD);
+  expect([reply.statusCode, reply.headers['retry-after']]).toEqual([429, '660']);
+  expect(reply.json().error.message).toBe('Too many tries. Wait 11 minutes, then try again.');
+  const rows = await database.db.select().from(loginTries);
+  expect(rows).toHaveLength(1);
+  expect(JSON.stringify(rows)).not.toContain('1.1.1.1');
+  vi.setSystemTime(Date.now() + 11 * 60_000);
+  expect((await login(await createOnline(), PASSWORD)).statusCode).toBe(200);
+  expect(await database.db.select().from(loginTries)).toEqual([]);
+});
+
+test('log out removes the cookie', async () => {
+  const app = await createOnline();
+  const cookie = cookieOf(await login(app, PASSWORD));
+  const get = async () => (await app.inject({ url: '/api/status', headers: { ...online, cookie } })).json();
+  expect(await get()).toMatchObject({ canLogOut: true });
+  const reply = await app.inject({ method: 'POST', url: '/api/logout', headers: { ...online, cookie } });
+  expect(reply.cookies).toEqual([expect.objectContaining({ name: 'evdnt_session', value: '', maxAge: 0, path: '/' })]);
+});
+
+test('after a newer evdnt changed the database, the page says so', async () => {
+  await database.db.run("insert into __drizzle_migrations (hash, created_at) values ('x', 9999999999999)");
+  const app = await createOnline();
+  const reply = await app.inject({ url: '/api/days', headers: online });
+  expect([reply.statusCode, reply.json().error.code]).toEqual([503, 'old_version']);
+  expect((await login(app, PASSWORD)).statusCode).toBe(503);
 });
 
 test('a made-up header gives no extra tries', async () => {
@@ -175,7 +227,8 @@ test('behind a proxy, only the header that the proxy sets counts', async () => {
   expect((await send('7.7.7.7, 8.8.8.8')).statusCode).toBe(429);
 });
 
-test('the header is known for Railway and Fly.io, and off anywhere else', () => {
+test('the header is known for each hosting service, and off anywhere else', () => {
+  expect(findIpHeader({ RENDER: 'true' })).toBe('cf-connecting-ip');
   expect(findIpHeader({})).toBeUndefined();
   expect(findIpHeader({ RAILWAY_ENVIRONMENT_ID: 'x' })).toBe('x-real-ip');
   expect(findIpHeader({ FLY_APP_NAME: 'x' })).toBe('fly-client-ip');
@@ -207,9 +260,18 @@ test('pages, replies and errors send noindex and safe headers', async () => {
       'cache-control': cache instanceof RegExp ? expect.stringMatching(cache) : cache,
     });
   }
-  const online = await createOnline({ webFolder });
-  expect(await status(online, '/api/nothing', { accept: 'text/html' })).toBe(401);
-  expect(await status(online, '/', { accept: 'text/html' })).toBe(200);
+  const site = await createOnline({ webFolder });
+  expect(await status(site, '/api/nothing', { ...online, accept: 'text/html' })).toBe(401);
+  expect(await status(site, '/', { ...online, accept: 'text/html' })).toBe(200);
   expect((await app.inject({ url: '/.env', headers: { host: 'localhost' } })).statusCode).toBe(404);
   expect((await app.inject({ url: '/', headers: { host: 'evil.com' } })).headers['x-robots-tag']).toBeDefined();
+});
+
+test('the address comes from the hosting service, or is set by hand', () => {
+  expect(findAddress({})).toBeUndefined();
+  expect(findAddress({ RENDER_EXTERNAL_HOSTNAME: 'evil.com' })).toBeUndefined();
+  const render = { RENDER: 'true', RENDER_EXTERNAL_HOSTNAME: 'evdnt-1.onrender.com' };
+  expect(findAddress(render)).toBe('https://evdnt-1.onrender.com');
+  expect(findAddress({ ...render, EVDNT_ADDRESS: 'https://log.example.com/' })).toBe('https://log.example.com');
+  expect(() => findAddress({ EVDNT_ADDRESS: 'http://log.example.com' })).toThrow('EVDNT_ADDRESS');
 });

@@ -9,12 +9,14 @@ import { configPath, isConfigExposed, readConfig, type Config } from './config';
 import { savedMachineName } from './daily/machine';
 import { getMeta, listMeta, metaKeys } from './daily/meta';
 import { ProjectLocator } from './daily/projects';
-import { connectDatabase, databaseFile, type Database } from './db/client';
+import { connectDatabase, databaseFile, isDatabaseNewer, type Database } from './db/client';
 import { projects } from './db/schema';
 import { unlistedConfigDir } from './first-run';
 import { findUnlistedEmails, unlistedEmailHint, userEmail } from './git/index';
 import { git, GitError } from './git/run';
 import { expandHome, shellPath, shortenHome } from './home';
+import { checkPage } from './online/page';
+import { onlineProblem } from './online/problem';
 import { redact } from './redact/index';
 
 export interface Check {
@@ -31,6 +33,8 @@ export interface DoctorOptions {
   nodeVersion?: string;
   /** For a database that does not answer. */
   timeoutMs?: number;
+  /** A free server sleeps, and needs about a minute to wake up. */
+  pageWaitMs?: number;
 }
 
 const MIN_NODE = [22, 12] as const;
@@ -70,7 +74,13 @@ export async function runDoctor(options: DoctorOptions): Promise<Check[]> {
       const text = (error as Error).message.replace(/\s*\n\s*/g, ' ');
       return problem(text, 'Correct it, then run: evdnt doctor');
     }
-    secrets.push(...[config.databaseUrl, config.databaseAuthToken, config.password].filter((s) => s !== undefined));
+    secrets.push(...[
+      config.databaseUrl,
+      config.databaseAuthToken,
+      config.password,
+      config.online?.databaseUrl,
+      config.online?.databaseAuthToken,
+    ].filter((s) => s !== undefined));
     return checkConfig();
   });
 
@@ -84,6 +94,11 @@ export async function runDoctor(options: DoctorOptions): Promise<Check[]> {
     isReady = opened.isReady;
     return opened.result;
   });
+
+  if (config?.dashboardUrl || config?.online) {
+    const { dashboardUrl } = config;
+    await add('Online page', () => checkOnlinePage(dashboardUrl, isReady ? db : undefined, options.pageWaitMs));
+  }
 
   try {
     let folders: string[] = [];
@@ -175,6 +190,11 @@ async function openForReading(
       if (row?.[0] !== 'ok') throw new Error('SQLITE_CORRUPT');
     }
     const isReady = tables.rows.length === 2;
+    if (isReady && (await withTimeout(isDatabaseNewer(db), timeoutMs))) {
+      db.$client.close();
+      const fix = 'Install the newest evdnt on this laptop.';
+      return { result: problem(`${place} was saved by a newer evdnt.`, fix), isReady: false };
+    }
     return { db, isReady, result: ok(isReady ? place : `${place} is empty; the next run fills it`) };
   } catch (error) {
     db?.$client.close();
@@ -196,21 +216,36 @@ function databaseProblem(error: unknown, file: string | undefined, place: string
     }
   } else {
     const where = process.env.DATABASE_URL?.trim() ? 'the environment' : shortenHome(configPath());
-    if (/\b40[13]\b|unauthorized|auth|jwt/i.test(details)) {
+    const kind = onlineProblem(error);
+    if (kind === 'token') {
       const setting = process.env.DATABASE_AUTH_TOKEN?.trim()
         ? 'DATABASE_AUTH_TOKEN in the environment'
         : `databaseAuthToken in ${shortenHome(configPath())}`;
       return problem(`${place} refused the token.`, `Create a new token and save it as ${setting}.`);
     }
-    if (/URL_|invalid url/i.test(details)) {
+    if (kind === 'url') {
       return problem('the database URL is not valid.', `Correct it in ${where}. It starts with libsql://`);
     }
-    if (/timeout|fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|\b404\b/i.test(details)) {
+    if (kind === 'offline') {
       const fix = `Check your internet connection and the database URL in ${where}.`;
       return problem(`${place} does not answer.`, fix);
     }
   }
   return problem(`${place} cannot be opened: ${reason(error, secrets)}`, 'Fix that, then run: evdnt doctor');
+}
+
+async function checkOnlinePage(url: string | undefined, db: Database | undefined, waitMs = 90_000): Promise<Result> {
+  if (!url) return warning('the online setup is not finished.', 'To go on, run: evdnt online');
+  const page = await checkPage(url, { waitMs });
+  if (page.status !== 'ok') return problem(page.text, page.fix);
+  const seen = db && (await getMeta(db, metaKeys.pageUrl));
+  if (db && seen !== url) {
+    return problem(
+      `${url} does not use the database of this laptop.`,
+      'Compare DATABASE_URL in the settings of the page with databaseUrl in config.json.',
+    );
+  }
+  return ok(`${url}, and it asks visitors for the password`);
 }
 
 /** One line per folder, and the repos worked in lately. */

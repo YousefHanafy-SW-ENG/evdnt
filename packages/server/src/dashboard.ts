@@ -62,6 +62,15 @@ export async function runDashboard(options: DashboardOptions): Promise<void> {
   throw new Error(`Ports ${firstPort} to ${firstPort + PORTS_TO_TRY - 1} are all in use. Close a program and try again.`);
 }
 
+/** The address of a dashboard that shows this database on this laptop now, if there is one. */
+export async function findOpenDashboard(databaseUrl: string | undefined): Promise<string | undefined> {
+  const id = databaseId(databaseUrl);
+  for (let port = FIRST_PORT; port < FIRST_PORT + PORTS_TO_TRY; port++) {
+    if ((await checkPort(port, id)) === 'same') return `http://localhost:${port}`;
+  }
+  return undefined;
+}
+
 /** Whether a port is free, shows this database already, or belongs to something else. */
 async function checkPort(port: number, id: string): Promise<'free' | 'same' | 'other'> {
   // `localhost` can mean both, and a program on ::1 would get the browser instead of evdnt.
@@ -91,7 +100,7 @@ function isTaken(host: string, port: number): Promise<boolean> {
   });
 }
 
-function openInBrowser(url: string): void {
+export function openInBrowser(url: string): void {
   const [command, args] =
     process.platform === 'darwin'
       ? (['open', [url]] as const)
@@ -102,7 +111,7 @@ function openInBrowser(url: string): void {
   spawn(command, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
 }
 
-function untilInterrupted(): Promise<void> {
+export function untilInterrupted(): Promise<void> {
   return new Promise((resolve) => {
     const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
     const stop = () => {

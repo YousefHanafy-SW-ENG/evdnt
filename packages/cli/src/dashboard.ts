@@ -1,10 +1,16 @@
 import { fileURLToPath } from 'node:url';
 import { ClaudeCodeProvider, readConfig } from '@evdnt/core';
-import { runDashboard } from '@evdnt/server';
+import { openInBrowser, runDashboard } from '@evdnt/server';
 
-/** Shows the user's own log until Ctrl+C. */
+/** Opens the online page, or shows the log on this laptop until Ctrl+C. */
 export async function openDashboard(): Promise<void> {
-  const { databaseUrl, databaseAuthToken, password } = await readConfig();
+  const { databaseUrl, databaseAuthToken, password, dashboardUrl, online } = await readConfig();
+  if (dashboardUrl) {
+    console.log(`Dashboard: ${dashboardUrl}`);
+    openInBrowser(dashboardUrl);
+    return;
+  }
+  if (online) console.log('Your online page is not finished. To go on, run: evdnt online');
   await runDashboard({
     databaseUrl,
     databaseAuthToken,

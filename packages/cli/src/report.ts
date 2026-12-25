@@ -12,6 +12,7 @@ import {
   readConfig,
   reportMarkdown,
   saveReport,
+  withOnlineHelp,
   type AiProvider,
   type ReportPeriod,
 } from '@evdnt/core';
@@ -34,39 +35,41 @@ export async function reportCommand(
     const target = { period, start: periodStart(period, date ?? today) };
     const name = periodName(target);
     const config = await readConfig();
-    const db = await openDatabase({ url: config.databaseUrl, authToken: config.databaseAuthToken });
-    try {
-      const work = await loadPeriodWork(db, target);
-      if (work.items.length === 0) {
-        throw new Error(`There are no entries for ${name}, so there is no report. To log new work, run: evdnt`);
-      }
-      const saved = await findReport(db, target);
-      if (saved && saved.sourceHash !== work.hash) {
-        console.error('! There is new or changed work since this report was written. Regenerate it in the dashboard.');
-      }
-      if (!saved) {
-        const start = Date.now();
-        const progress = createProgress();
-        const release = await acquireRunLock();
-        try {
-          progress.show(`Writing the report: ${name}`);
-          const result = await draftReport(db, provider, target, today);
-          if (result.status !== 'ok') {
-            throw new Error(result.status === 'failed' ? result.reason : `There are no entries for ${name}.`);
-          }
-          await db.transaction((tx) => saveReport(tx, target, result.draft));
-        } finally {
-          progress.stop();
-          release();
+    await withOnlineHelp(config.databaseUrl, async () => {
+      const db = await openDatabase({ url: config.databaseUrl, authToken: config.databaseAuthToken });
+      try {
+        const work = await loadPeriodWork(db, target);
+        if (work.items.length === 0) {
+          throw new Error(`There are no entries for ${name}, so there is no report. To log new work, run: evdnt`);
         }
-        console.error(`Wrote the report. ${plural(provider.calls, 'AI call')}, ${duration(Date.now() - start)}.`);
+        const saved = await findReport(db, target);
+        if (saved && saved.sourceHash !== work.hash) {
+          console.error('! There is new or changed work since this report was written. Regenerate it in the dashboard.');
+        }
+        if (!saved) {
+          const start = Date.now();
+          const progress = createProgress();
+          const release = await acquireRunLock();
+          try {
+            progress.show(`Writing the report: ${name}`);
+            const result = await draftReport(db, provider, target, today);
+            if (result.status !== 'ok') {
+              throw new Error(result.status === 'failed' ? result.reason : `There are no entries for ${name}.`);
+            }
+            await db.transaction((tx) => saveReport(tx, target, result.draft));
+          } finally {
+            progress.stop();
+            release();
+          }
+          console.error(`Wrote the report. ${plural(provider.calls, 'AI call')}, ${duration(Date.now() - start)}.`);
+        }
+        const report = (await findReport(db, target))!;
+        if (periodEnd(target) >= today) console.error(`This ${period} is still in progress.`);
+        process.stdout.write(await reportMarkdown(db, report, today));
+      } finally {
+        db.$client.close();
       }
-      const report = (await findReport(db, target))!;
-      if (periodEnd(target) >= today) console.error(`This ${period} is still in progress.`);
-      process.stdout.write(await reportMarkdown(db, report, today));
-    } finally {
-      db.$client.close();
-    }
+    });
   } catch (error) {
     fail(error);
   }

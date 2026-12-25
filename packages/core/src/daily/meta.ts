@@ -14,6 +14,12 @@ export const metaKeys = {
   unfinished: (date: string, projectId: string) => `unfinished:${date}:${projectId}`,
   /** The dashboard asked for a report that only the laptop can write, see `reports/request.ts`. */
   reportRequest: (period: string, start: string) => `report_request:${period}:${start}`,
+  /** The address of the online page that uses this database, written by its server. */
+  pageUrl: 'page_url',
+  /** The laptop's time zone, so that the online page has the same days. */
+  timeZone: 'time_zone',
+  /** `evdnt online` is copying a log into this database and has not checked it yet. */
+  copying: 'copying',
   /** The text of a work item before the last day that was merged into it. */
   beforeMerge: (projectId: string, itemId: string) => `before_merge:${projectId}:${itemId}`,
 };

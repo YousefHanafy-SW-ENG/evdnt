@@ -1,8 +1,9 @@
 import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
-import { acquireRunLock, periodStart, type AiProvider, type Database } from '@evdnt/core';
-import fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
+import { acquireRunLock, HEALTH_PATH, HEALTH_TEXT, isDatabaseNewer, periodStart, type AiProvider, type Database } from '@evdnt/core';
+import fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import {
+  BLOCK_SECONDS,
   findIpHeader,
   LoginGuard,
   MIN_PASSWORD_LENGTH,
@@ -35,6 +36,11 @@ export interface ServerOptions {
   password?: string;
   /** Defaults to 127.0.0.1. */
   host?: string;
+  /**
+   * The only address that browsers may use, such as `https://log.example.com`. Needed online. On
+   * this computer, it is any name of localhost.
+   */
+  address?: string;
   /** The built web app. */
   webFolder?: string;
   /** See `findIpHeader`. */
@@ -99,6 +105,12 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     throw new Error(`EVDNT_PASSWORD is too short. Use at least ${MIN_PASSWORD_LENGTH} characters.`);
   }
 
+  if (!isLocal && !options.address) {
+    throw new Error('Set EVDNT_ADDRESS to the address of the page, such as https://log.example.com');
+  }
+  const address = options.address ? new URL(options.address) : undefined;
+  const checkVersion = versionGuard(db);
+
   const editor = new Editor(db);
   const writer = new ReportWriter(db, editor, options.ai, options.lock ?? acquireRunLock, onError);
 
@@ -110,7 +122,10 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     reply.headers(SECURITY_HEADERS);
     if (!isLocal) reply.header('strict-transport-security', 'max-age=31536000');
     if (isLocal && databaseId) reply.header(DATABASE_HEADER, databaseId);
-    checkOrigin(request, password === undefined);
+    // The hosting service asks this under a name of its own. The reply says nothing about the log.
+    if (request.routeOptions.url === HEALTH_PATH) return;
+    checkOrigin(request, address);
+    if (request.routeOptions.url?.startsWith('/api')) await checkVersion();
   });
   app.addHook('onSend', async (request, reply) => {
     if (reply.hasHeader('cache-control')) return;
@@ -119,11 +134,13 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
     reply.header('cache-control', isAsset ? 'public, max-age=31536000, immutable' : 'no-cache');
   });
 
+  app.get(HEALTH_PATH, async (_request, reply) => reply.type('text/plain').header('cache-control', 'no-store').send(HEALTH_TEXT));
+
   await app.register(cookie);
   let sessions: Sessions | undefined;
   if (password) {
     sessions = new Sessions(password);
-    addLogin(app, sessions, options.ipHeader ?? findIpHeader());
+    addLogin(app, db, sessions, options.ipHeader ?? findIpHeader());
   }
 
   await app.register(
@@ -134,7 +151,7 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
           throw new ApiError(401, 'not_logged_in', 'Log in first.');
         }
       });
-      addRoutes(api, db, editor, writer);
+      addRoutes(api, db, editor, writer, sessions !== undefined);
       api.setNotFoundHandler(async () => {
         throw notFound('This address');
       });
@@ -156,70 +173,90 @@ export async function createServer(options: ServerOptions): Promise<FastifyInsta
 }
 
 /**
- * Keeps other websites out. Without a password, the Host has to be this computer, because a site can
- * point its own name at 127.0.0.1. Browsers say where a request comes from, and that has to be here.
+ * Keeps other websites out. The Host has to be the page's own, because a site can point its own name
+ * at this server. Browsers also say where a request comes from, and that has to be here too.
  */
-function checkOrigin(request: FastifyRequest, isOpen: boolean): void {
+function checkOrigin(request: FastifyRequest, address: URL | undefined): void {
   const host = request.headers.host?.toLowerCase() ?? '';
-  if (isOpen && !LOCAL_NAMES.includes(host.replace(/:\d+$/, ''))) {
-    throw new ApiError(403, 'forbidden', 'Open the dashboard at the address that evdnt printed.');
+  const isOwnHost = address ? host === address.host : LOCAL_NAMES.includes(host.replace(/:\d+$/, ''));
+  if (!isOwnHost) {
+    const where = address ? 'its own address' : 'the address that evdnt printed';
+    throw new ApiError(403, 'forbidden', `Open the dashboard at ${where}.`);
   }
   const site = request.headers['sec-fetch-site'];
   const isForeignApiCall =
-    site !== undefined && site !== 'same-origin' && site !== 'none' && request.routeOptions.url !== undefined
-      ? request.routeOptions.url.startsWith('/api')
-      : false;
+    site !== undefined &&
+    site !== 'same-origin' &&
+    site !== 'none' &&
+    request.routeOptions.url?.startsWith('/api') === true;
   const { origin } = request.headers;
-  // Behind a proxy, Host can be another name than in the browser, which then vouches for the request.
-  const isKnownOrigin =
-    origin === undefined ||
-    origin.toLowerCase() === `http://${host}` ||
-    (!isOpen && (origin.toLowerCase() === `https://${host}` || site === 'same-origin'));
-  if (isForeignApiCall || !isKnownOrigin) {
+  const isOwnOrigin = origin === undefined || origin.toLowerCase() === (address?.origin ?? `http://${host}`);
+  if (isForeignApiCall || !isOwnOrigin) {
     throw new ApiError(403, 'forbidden', 'Other websites may not use the dashboard.');
   }
 }
 
-function addLogin(app: FastifyInstance, sessions: Sessions, ipHeader: string | undefined): void {
-  const guard = new LoginGuard();
-  const blocked = () =>
-    new ApiError(429, 'too_many_tries', 'Too many tries. Wait 15 minutes, then try again.');
+function addLogin(app: FastifyInstance, db: Database, sessions: Sessions, ipHeader: string | undefined): void {
+  const guard = new LoginGuard(db, sessions);
+  const blocked = (reply: FastifyReply, seconds: number) => {
+    reply.header('retry-after', seconds);
+    const minutes = Math.ceil(seconds / 60);
+    const wait = `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+    return new ApiError(429, 'too_many_tries', `Too many tries. Wait ${wait}, then try again.`);
+  };
+  const cookieOptions = { path: '/', httpOnly: true, secure: true, sameSite: 'lax' } as const;
 
   app.post('/api/login', async (request, reply) => {
     reply.header('cache-control', 'no-store');
     const { password } = schemas.loginSchema.parse(request.body);
     const address = visitorAddress(request, ipHeader);
-    // Nothing is awaited from here on, so tries sent at the same time are all counted.
-    const seconds = guard.blockedFor(address);
-    if (seconds > 0) {
-      reply.header('retry-after', seconds);
-      throw blocked();
-    }
+    const { left, seconds } = await guard.take(address);
+    if (seconds > 0) throw blocked(reply, seconds);
     if (!sessions.isPassword(password)) {
-      const left = guard.addFailure(address);
-      if (left === 0) {
-        reply.header('retry-after', guard.blockedFor(address));
-        throw blocked();
-      }
+      if (left === 0) throw blocked(reply, BLOCK_SECONDS);
       const text = `Wrong password. ${left} ${left === 1 ? 'try' : 'tries'} left.`;
       throw new ApiError(401, 'wrong_password', text, left);
     }
-    guard.clear(address);
-    reply.setCookie(SESSION_COOKIE, sessions.create(), {
-      path: '/',
-      httpOnly: true,
-      secure: true,
-      sameSite: 'lax',
-      maxAge: SESSION_SECONDS,
-    });
+    await guard.clear(address);
+    reply.setCookie(SESSION_COOKIE, sessions.create(), { ...cookieOptions, maxAge: SESSION_SECONDS });
+    return { ok: true };
+  });
+
+  app.post('/api/logout', async (_request, reply) => {
+    reply.header('cache-control', 'no-store');
+    reply.clearCookie(SESSION_COOKIE, cookieOptions);
     return { ok: true };
   });
 }
 
-function addRoutes(api: FastifyInstance, db: Database, editor: Editor, writer: ReportWriter): void {
+const VERSION_CHECK_MS = 60_000;
+
+/** Stops the API while a newer evdnt on a laptop has changed the database, instead of misreading it. */
+function versionGuard(db: Database): () => Promise<void> {
+  let checkedAt = 0;
+  return async () => {
+    if (Date.now() - checkedAt < VERSION_CHECK_MS) return;
+    if (await isDatabaseNewer(db)) {
+      throw new ApiError(
+        503,
+        'old_version',
+        'Your laptop has a newer evdnt than this page, so the page has to be updated first. Your log is safe.',
+      );
+    }
+    checkedAt = Date.now();
+  };
+}
+
+function addRoutes(
+  api: FastifyInstance,
+  db: Database,
+  editor: Editor,
+  writer: ReportWriter,
+  canLogOut: boolean,
+): void {
   api.get('/status', async (request): Promise<StatusReply> => {
     schemas.noQuery.parse(request.query);
-    return log.getStatus(db);
+    return { ...(await log.getStatus(db)), canLogOut };
   });
 
   api.get('/days', async (request): Promise<DaysReply> => log.getDays(db, schemas.daysQuery.parse(request.query)));

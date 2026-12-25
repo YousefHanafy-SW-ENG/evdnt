@@ -71,7 +71,7 @@ test('the Timeline gets one month with its strip, days, filter and totals', asyn
   expect((await get('/days?month=2026-11')).days).toHaveLength(1);
   expect((await get('/days/2026-12-02')).projects[0].commits).toBe(1);
   expect((await call('GET', '/days/2026-12-20')).status).toBe(404);
-  expect(await get('/status')).toEqual({ lastRunAt: '2026-12-09T10:00:00.000Z', unfinishedDays: 1 });
+  expect(await get('/status')).toEqual({ lastRunAt: '2026-12-09T10:00:00.000Z', unfinishedDays: 1, canLogOut: false });
 });
 
 test('an empty log gives empty replies', async () => {
@@ -85,7 +85,7 @@ test('an empty log gives empty replies', async () => {
   expect(await get('/projects')).toEqual({ month: null, projects: [] });
   expect(await get('/reports')).toMatchObject({ period: 'month', items: 0, report: null, previous: null, after: null });
   expect(await get('/stats')).toMatchObject({ totals: { items: 0, firstDate: null }, busiestWeekdays: [] });
-  expect(await get('/status')).toEqual({ lastRunAt: null, unfinishedDays: 0 });
+  expect(await get('/status')).toEqual({ lastRunAt: null, unfinishedDays: 0, canLogOut: false });
 });
 
 test('entries can be filtered, newest first', async () => {

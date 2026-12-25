@@ -1,6 +1,7 @@
 import { REPORT_PERIODS, type ReportPeriod } from '@evdnt/core';
 import { Argument, Command, InvalidArgumentError, Option } from 'commander';
 import pkg from '../package.json';
+import { onlineCommand } from './online';
 import { reportCommand } from './report';
 import { addEmailCommand, addFolderCommand, doctorCommand } from './setup';
 import { runEvdnt } from './run';
@@ -57,7 +58,7 @@ export function createProgram({ showExtras = false } = {}): Command {
     program
       .command('online')
       .description('Put your log online to open it anywhere (optional)')
-      .action(stub('evdnt online', 12)),
+      .action(() => onlineCommand()),
     program
       .command('doctor')
       .description('Find what is broken and say how to fix it')

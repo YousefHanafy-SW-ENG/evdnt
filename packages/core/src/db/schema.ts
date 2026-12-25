@@ -147,6 +147,14 @@ export const reports = sqliteTable(
   (t) => [uniqueIndex('reports_period_period_start_unique').on(t.period, t.periodStart)],
 );
 
+/** Wrong passwords on the online page. In the database, because a free server restarts all the time. */
+export const loginTries = sqliteTable('login_tries', {
+  /** A keyed hash of the visitor's address, never the address itself. */
+  visitor: text('visitor').primaryKey(),
+  count: integer('count').notNull(),
+  until: instant('until').notNull(),
+});
+
 export const meta = sqliteTable('meta', {
   key: text('key').primaryKey(),
   value: text('value').notNull(),

@@ -128,7 +128,7 @@ Config lives in `~/.evdnt/config.json` and can be overridden by environment vari
 
 ## Data model
 
-Seven tables, one Drizzle schema, the same in a local SQLite file and in Turso. Ids are UUIDv7 strings generated in code.
+Eight tables, one Drizzle schema, the same in a local SQLite file and in Turso. Ids are UUIDv7 strings generated in code.
 
 | Table | Key columns | Notes |
 | --- | --- | --- |
@@ -138,6 +138,7 @@ Seven tables, one Drizzle schema, the same in a local SQLite file and in Turso. 
 | `days` | id, date, project\_id, summary\_md, created\_at | One row per date and project, so two laptops never overwrite each other; the Timeline joins them |
 | `work_items` | id, project\_id, day\_id, title, type, problem, what\_i\_did, result, interview\_story, interview\_question, resume\_bullet, tech (JSON), skills (JSON), star, used\_in\_interview, hidden, edited\_fields (JSON), first\_date, last\_date, updated\_at | The career layer; multi-day work updates `last_date`; fields you edited by hand are listed in edited\_fields and never overwritten |
 | `reports` | id, period (week, month, year), period\_start, headline, highlights, learned, next, source\_hash, edited, settled, created\_at | The markdown is made from the parts. `source_hash` shows whether there is new work; `edited` stops regeneration overwriting your changes; `settled` means that the period is over and its last version is written |
+| `login_tries` | visitor (hash), count, until | Wrong passwords on the online page |
 | `meta` | key, value | `last_run_at` per laptop and session folder; for each project day, a hash of the saved work and an `unfinished` mark; the text of an entry before its last merge |
 
 Rule: `sessions` and `commits` are never edited by hand. If you continue an old session, evdnt captures it again and refreshes that day. `days`, `work_items` and `reports` are editable in the dashboard.
@@ -261,39 +262,44 @@ Local is the default and needs no choice. Going online is one extra command.
 
 **Where the online page can run**
 
-- **Railway / Render / Fly.io:** a `Dockerfile` in the repo, deploy buttons in the README, three env vars to fill.
-- **Docker:** `docker compose up -d` on any VPS.
+- **Render (default):** `render.yaml` in the repo describes one free service in Frankfurt with a health check. It sleeps after 15 minutes without visitors, so nothing may depend on its memory or its disk.
+- **Railway, Fly.io, or Docker on any VPS:** the same `Dockerfile`, explained in the README.
 - The CLI still runs on the laptop; it writes to Turso, and the deployed dashboard reads the same database.
 
 **Going online in one command**
 
-`evdnt online` walks through it once:
+`evdnt online` walks through it once. `config.json` remembers the step, so it can be stopped with Ctrl+C and continued later:
 
-1. Opens Turso in the browser and asks for the database URL and token, then tests the connection and creates the tables.
-2. If a local `evdnt.db` exists, offers to copy it to the online database, checks that the row counts match, then offers to delete the local file.
-3. Creates a strong random password and shows it once, with a reminder to save it in a password manager.
-4. Opens the Railway deploy page and prints the three values to paste: `DATABASE_URL`, `DATABASE_AUTH_TOKEN` and `EVDNT_PASSWORD`.
-5. Asks for the page’s URL, checks that it is up and asks for a password, and saves it so `evdnt` opens it from then on.
+1. Opens Turso in the browser and asks for the database URL and token with hidden typing. It tests them first: an empty database gets the tables, an evdnt log is joined, and a database of another program is never touched.
+2. Copies the local log and compares every row. Only then does evdnt start to save online. It asks before it deletes the local file and its extra files. A copy that is stopped halfway starts over.
+3. Creates a strong random password and shows it once, with a reminder to save it in a password manager. It is not saved on the laptop.
+4. Opens Render and puts `DATABASE_URL`, `DATABASE_AUTH_TOKEN` and `EVDNT_PASSWORD` on the clipboard, one by one. The token is never printed.
+5. Asks for the page’s address, checks that it is up, refuses visitors without a password and uses the same database, and saves it.
 
-On a second laptop, `evdnt online` with the same database URL and token sees the existing log and joins it, skipping steps 3 and 4.
+On a second laptop, `evdnt online` with the same database URL and token joins the existing log and skips steps 3 and 4. Two different logs are never mixed.
 
-After that, `evdnt` writes straight to the online database. The laptop keeps only `config.json`, with no copy of the log.
+After that, `evdnt` writes straight to the online database, opens the page and exits. The laptop keeps only `config.json`, with no copy of the log. Without internet it says that nothing is lost, and the next run catches up.
+
+Turso allows five seconds for a transaction, so all writes of one project day go out together.
 
 **Keeping the online dashboard private**
 
 There are two ways in, and each has its own lock:
 
-- **The page** needs the password. Every API route except login returns 401 without a valid session.
-- **The database** needs the Turso token. It lives only in `config.json` (readable by the owner only, mode 600) and in Railway’s variables. It is never sent to the browser or committed to git.
+- **The page** needs the password. Every API route except login and logout returns 401 without a valid session.
+- **The database** needs the Turso token. It lives only in `config.json` (readable by the owner only, mode 600) and in Render’s environment variables. It is never sent to the browser or committed to git.
 
 Rules the server follows:
 
-- Five wrong passwords from one IP address block that address for 15 minutes, so a stranger guessing cannot lock you out.
-- Behind a proxy, the visitor’s address comes only from a header that the proxy always replaces: `X-Real-IP` on Railway, `Fly-Client-IP` on Fly.io, or the one named in `EVDNT_IP_HEADER`. Never from `X-Forwarded-For`, which a visitor can fake.
-- The session cookie is signed, `HttpOnly`, `Secure` and `SameSite=Lax`, and lasts 30 days.
+- Five wrong passwords from one IP address block that address for 15 minutes, so a stranger guessing cannot lock you out. The counts are in the database (`login_tries`), so a restart gives no new tries. The address is saved only as a keyed hash.
+- Behind a proxy, the visitor’s address comes only from a header that a visitor cannot fake: `CF-Connecting-IP` on Render, `X-Real-IP` on Railway, `Fly-Client-IP` on Fly.io, or the one named in `EVDNT_IP_HEADER`. Each is trusted only on that service. Never from `X-Forwarded-For`.
+- The page accepts only its own address as `Host` and `Origin`. Render, Railway and Fly.io tell the server what it is; anywhere else, or with your own domain, it is `EVDNT_ADDRESS`. Only `/healthz` answers under other names, and it says nothing about the log.
+- The session cookie is signed, `HttpOnly`, `Secure` and `SameSite=Lax`, and lasts 30 days. Log out removes it from that browser.
 - Changing the password logs out every device, because the cookie signing key is derived from it.
 - Unless it listens on localhost only, the server refuses to start with no password or one shorter than 12 characters.
 - Every page sends `noindex`, so search engines skip it.
+- The server uses the laptop’s time zone, which `evdnt` saves in the database.
+- When a newer evdnt has changed the database, an older server or laptop says that it has to be updated, and touches nothing.
 
 **Making it easy for others**
 
@@ -315,6 +321,7 @@ evdnt/
     server/    Fastify API + serves the built web app + optional password login
     web/       React + Vite + Tailwind dashboard
   Dockerfile
+  render.yaml
   docker-compose.yml
   .env.example
   README.md
@@ -427,7 +434,7 @@ Check: generate this month’s report from the CLI and see it in the dashboard.
 **12. Your online setup**
 
 ```text
-Read CLAUDE.md and "Running it". Build `evdnt online` as described in "Going online in one command", and the login screen from docs/design. Add a Dockerfile and docker-compose.yml that run the server with DATABASE_URL, DATABASE_AUTH_TOKEN and EVDNT_PASSWORD. Add a README section for going online (Turso, then Railway, Render, Fly.io or Docker), plus .env.example with comments.
+Read CLAUDE.md and "Running it". Build `evdnt online` as described in "Going online in one command", and the login screen from docs/design. Add a Dockerfile and docker-compose.yml that run the server with DATABASE_URL, DATABASE_AUTH_TOKEN and EVDNT_PASSWORD. Add render.yaml for Render’s free plan, which is the default, a README section for going online with Railway, Fly.io and Docker as options, plus .env.example with comments.
 ```
 
 Check: run `evdnt online`, follow it to the end, and log in from your phone. Then open the same URL in a private window: you should see only the login screen, and `/api/days` should return 401.
