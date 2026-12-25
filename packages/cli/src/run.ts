@@ -1,11 +1,20 @@
 import { ClaudeCodeProvider, runDaily, type AiProvider, type DailyEvent } from '@evdnt/core';
+import { confirmFirstRun, terminal, type Terminal } from './first-run';
 import { createProgress } from './progress';
+import { fail, plural } from './text';
 
 /** Plain `evdnt` and `evdnt --days N`. */
 export async function runEvdnt(
-  { days }: { days?: number },
+  { days, yes = false }: { days?: number; yes?: boolean },
   provider: AiProvider = new ClaudeCodeProvider(),
+  user: Terminal = terminal,
 ): Promise<void> {
+  try {
+    if (!(await confirmFirstRun({ days, yes }, provider, user))) return;
+  } catch (error) {
+    fail(error);
+    return;
+  }
   const start = Date.now();
   const progress = createProgress();
   const onInterrupt = () => {
@@ -23,19 +32,24 @@ export async function runEvdnt(
     else progress.around(() => dayLines(event).forEach((line) => console.log(line)));
   };
   try {
-    const { finished, unfinished } = await runDaily({ provider, days, onEvent });
+    const { finished, unfinished, aiProblem } = await runDaily({ provider, days, onEvent });
     progress.stop();
     const calls = `${plural(provider.calls, 'AI call')}, ${duration(Date.now() - start)}`;
     if (finished + unfinished === 0) {
       console.log(`Nothing new since the last run. ${calls}.`);
       return;
     }
+    if (aiProblem === 'not_installed') {
+      const { fix } = await provider.check();
+      console.log(`\nNo AI found, so only the stats were saved. ${fix ?? ''}`.trimEnd());
+      console.log('The next run then writes the missing summaries.');
+      return;
+    }
     const left = unfinished > 0 ? `, ${unfinished} unfinished` : '';
     console.log(`\nSaved ${plural(finished, 'project day')}${left}. ${calls}.`);
   } catch (error) {
     progress.stop();
-    console.error(error instanceof Error ? error.message : error);
-    process.exitCode = 1;
+    fail(error);
   } finally {
     process.off('SIGINT', onInterrupt);
     process.off('SIGTERM', onInterrupt);
@@ -54,10 +68,6 @@ export function dayLines(day: Extract<DailyEvent, { type: 'day' }>): string[] {
 /** Titles come from an AI, so they may not move the cursor or start a new line. */
 function clean(text: string): string {
   return text.replace(/[\p{Cc}\s]+/gu, ' ').trim();
-}
-
-function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
 function duration(ms: number): string {

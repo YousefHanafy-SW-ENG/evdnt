@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { aiFolder } from '../home';
 import { askForJson } from './summarize';
-import { AiError, type AiProvider, type Prompt, type SummaryResult } from './types';
+import { AiError, type AiProvider, type AiStatus, type Prompt, type SummaryResult } from './types';
 
 export interface ClaudeCodeOptions {
   /** An alias such as `sonnet` or `opus`, or a full model name. */
@@ -42,6 +42,10 @@ const SESSION_VARIABLES = [
   'CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS',
 ];
 
+const INSTALL =
+  'Install Claude Code with: npm install -g @anthropic-ai/claude-code. Then run `claude` and sign in.';
+const SIGN_IN = 'Run `claude` and sign in.';
+
 const FLAGS = [
   '--print',
   ...['--output-format', 'json'],
@@ -70,16 +74,30 @@ export class ClaudeCodeProvider implements AiProvider {
     return askForJson((instructions, data) => this.#ask(instructions, data), prompt, input);
   }
 
+  check(): Promise<AiStatus> {
+    return new Promise((resolve) => {
+      const options = { cwd: homedir(), env: claudeEnv(), timeout: 20_000, windowsHide: true };
+      const child = execFile('claude', ['auth', 'status'], options, (error, stdout) => {
+        if (error?.code === 'ENOENT') return resolve({ status: 'not_installed', fix: INSTALL });
+        let isSignedIn: unknown;
+        try {
+          isSignedIn = (JSON.parse(stdout) as { loggedIn?: unknown } | null)?.loggedIn;
+        } catch {
+          // An older version without this command.
+        }
+        if (isSignedIn === true) return resolve({ status: 'ready' });
+        if (isSignedIn === false) return resolve({ status: 'not_signed_in', fix: SIGN_IN });
+        resolve({ status: 'unknown', fix: 'Update it with: claude update' });
+      });
+      child.stdin?.on('error', () => {});
+      child.stdin?.end();
+    });
+  }
+
   async #ask(instructions: string, input: string): Promise<string> {
     this.calls++;
-    // Session capture ignores this folder, so evdnt never logs its own calls.
-    const cwd = join(homedir(), '.evdnt', 'ai');
+    const cwd = aiFolder();
     await mkdir(cwd, { recursive: true, mode: 0o700 });
-
-    const env = { ...process.env };
-    for (const name of SESSION_VARIABLES) delete env[name];
-    // With this set, Claude Code can bill the key instead of using the person's plan.
-    delete env.ANTHROPIC_API_KEY;
 
     const args = [...FLAGS, '--model', this.#model, '--system-prompt', instructions];
     return new Promise((resolve, reject) => {
@@ -88,7 +106,7 @@ export class ClaudeCodeProvider implements AiProvider {
         args,
         {
           cwd,
-          env,
+          env: claudeEnv(),
           timeout: this.#timeoutMs,
           killSignal: 'SIGKILL',
           maxBuffer: 64 * 1024 ** 2,
@@ -100,6 +118,7 @@ export class ClaudeCodeProvider implements AiProvider {
             return resolve(reply.result);
           }
           if (error?.code === 'ENOENT') {
+            this.calls--;
             return reject(new AiError('not_installed', 'Claude Code is not installed.'));
           }
           if (error?.killed && error.signal === 'SIGKILL') {
@@ -115,6 +134,14 @@ export class ClaudeCodeProvider implements AiProvider {
       child.stdin?.end(input);
     });
   }
+}
+
+function claudeEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  for (const name of SESSION_VARIABLES) delete env[name];
+  // With this set, Claude Code can bill the key instead of using the person's plan.
+  delete env.ANTHROPIC_API_KEY;
+  return env;
 }
 
 function parseOutput(stdout: string): Reply | undefined {

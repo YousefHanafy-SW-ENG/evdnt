@@ -9,44 +9,40 @@ import { findRepoKey, GitError } from '../git/index';
 
 export type Project = typeof projects.$inferSelect;
 
-/** Finds, or creates, the project each session belongs to. */
-export class ProjectFinder {
-  /** Folders inside each project's repo, by project id. */
-  readonly folders = new Map<string, Set<string>>();
-  readonly #db: Database;
+/** Where a session's work belongs. */
+interface Place {
+  repoKey: string;
+  name: string;
+  /** A folder inside the repo, if there is one. */
+  folder?: string;
+  /** The session's folder no longer exists, so this is only a guess. */
+  isGone?: boolean;
+}
+
+/** Finds the repo or folder each session belongs to. Does not need the database. */
+export class ProjectLocator {
   readonly #onGitError: (message: string) => void;
   readonly #repoKeys = new Map<string, Promise<string | undefined>>();
-  readonly #projects = new Map<string, Project>();
 
-  constructor(db: Database, onGitError: (message: string) => void) {
-    this.#db = db;
+  constructor(onGitError: (message: string) => void = () => {}) {
     this.#onGitError = onGitError;
   }
 
-  async find(session: CapturedSession): Promise<Project> {
+  async locate(session: CapturedSession): Promise<Place> {
     const cwd = resolve(session.cwd);
     const folder = await nearestFolder(cwd);
     const home = await nearestFolder(homedir());
-    const exists = (await exactFolder(cwd)) !== undefined;
-    if (exists && folder === home) return this.#findByFiles(session, home);
+    const isGone = (await exactFolder(cwd)) === undefined;
+    if (!isGone && folder === home) return this.#locateByFiles(session, home);
 
-    if (!exists) {
-      // The folder is gone, such as a removed worktree. An earlier run may know its project.
-      const [saved] = await this.#db
-        .select({ project: projects })
-        .from(sessions)
-        .innerJoin(projects, eq(projects.id, sessions.projectId))
-        .where(and(eq(sessions.source, session.source), eq(sessions.externalId, session.externalId)));
-      if (saved) return saved.project;
-    }
-    const key = exists || folder !== home ? await this.#repoKey(folder) : undefined;
-    if (key) return this.#project(key, repoName(key, cwd), folder);
-    const path = exists ? folder : cwd;
-    return this.#project(path, basename(path) || path);
+    const key = !isGone || folder !== home ? await this.#repoKey(folder) : undefined;
+    if (key) return { repoKey: key, name: repoName(key, cwd), folder, isGone };
+    const path = isGone ? cwd : folder;
+    return { repoKey: path, name: basename(path) || path, isGone };
   }
 
   /** A session started in the home folder belongs to the one repo it changed, or to “Other”. */
-  async #findByFiles(session: CapturedSession, home: string): Promise<Project> {
+  async #locateByFiles(session: CapturedSession, home: string): Promise<Place> {
     const homeKey = await this.#repoKey(home);
     const repos = new Map<string, string>();
     for (const file of session.extract.filesTouched) {
@@ -55,8 +51,8 @@ export class ProjectFinder {
       if (key && key !== homeKey && !repos.has(key)) repos.set(key, folder);
     }
     const [repo] = repos;
-    if (!repo || repos.size > 1) return this.#project('other', 'Other');
-    return this.#project(repo[0], repoName(repo[0], repo[1]), repo[1]);
+    if (!repo || repos.size > 1) return { repoKey: 'other', name: 'Other' };
+    return { repoKey: repo[0], name: repoName(repo[0], repo[1]), folder: repo[1] };
   }
 
   #repoKey(folder: string): Promise<string | undefined> {
@@ -71,8 +67,36 @@ export class ProjectFinder {
     }
     return key;
   }
+}
 
-  async #project(repoKey: string, name: string, folder?: string): Promise<Project> {
+/** Finds, or creates, the project each session belongs to. */
+export class ProjectFinder {
+  /** Folders inside each project's repo, by project id. */
+  readonly folders = new Map<string, Set<string>>();
+  readonly #db: Database;
+  readonly #locator: ProjectLocator;
+  readonly #projects = new Map<string, Project>();
+
+  constructor(db: Database, onGitError: (message: string) => void) {
+    this.#db = db;
+    this.#locator = new ProjectLocator(onGitError);
+  }
+
+  async find(session: CapturedSession): Promise<Project> {
+    const place = await this.#locator.locate(session);
+    if (place.isGone) {
+      // Such as a removed worktree. An earlier run may know its project.
+      const [saved] = await this.#db
+        .select({ project: projects })
+        .from(sessions)
+        .innerJoin(projects, eq(projects.id, sessions.projectId))
+        .where(and(eq(sessions.source, session.source), eq(sessions.externalId, session.externalId)));
+      if (saved) return saved.project;
+    }
+    return this.#project(place);
+  }
+
+  async #project({ repoKey, name, folder }: Place): Promise<Project> {
     let project = this.#projects.get(repoKey);
     if (!project) {
       await this.#db.insert(projects).values({ repoKey, name }).onConflictDoNothing();

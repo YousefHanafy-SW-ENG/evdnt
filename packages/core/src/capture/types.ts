@@ -4,7 +4,7 @@ export interface TimeWindow {
   end: Date;
 }
 
-/** A session folder and its account label, as listed in ~/.evdnt/config.json. */
+/** A session folder and its account label, as listed in config.json. */
 export interface SourceFolder {
   label: string;
   path: string;

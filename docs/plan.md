@@ -124,7 +124,7 @@ There is no setup command. `npx evdnt` works on a clean machine:
 4. Covers the last 7 days, so the first dashboard is not empty and the run does not use up the person’s AI limits. `--days 30` goes further back.
 5. Opens the dashboard.
 
-Config lives in `~/.evdnt/config.json` and can be overridden by environment variables (`DATABASE_URL`, `DATABASE_AUTH_TOKEN`, `EVDNT_AI`, `EVDNT_PASSWORD`).
+Config lives in `~/.evdnt/config.json` and can be overridden by environment variables (`DATABASE_URL`, `DATABASE_AUTH_TOKEN`, `EVDNT_AI`, `EVDNT_PASSWORD`). `EVDNT_HOME` uses another folder instead of `~/.evdnt`, for tests and for trying things out.
 
 ## Data model
 

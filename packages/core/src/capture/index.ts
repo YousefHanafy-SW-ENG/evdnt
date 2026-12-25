@@ -2,7 +2,7 @@ import type { SessionExtract, SessionInfo, SessionSource, TimeWindow } from './t
 
 export { ClaudeCodeSource } from './claude-code';
 export * from './types';
-export { dayWindow, localDate } from './window';
+export { addDays, datesBetween, dayWindow, localDate } from './window';
 
 export interface CapturedSession extends SessionInfo {
   extract: SessionExtract;

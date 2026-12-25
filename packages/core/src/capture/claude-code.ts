@@ -1,6 +1,6 @@
 import { readdir, realpath, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative } from 'node:path';
+import { aiFolder, expandHome } from '../home';
 import { readLines } from './jsonl';
 import type {
   SessionExtract,
@@ -82,7 +82,7 @@ export class ClaudeCodeSource implements SessionSource {
   readonly #extracts = new WeakMap<SessionInfo, SessionExtract>();
 
   constructor(folders: SourceFolder[]) {
-    this.#folders = folders.map((f) => ({ ...f, path: f.path.replace(/^~(?=\/|$)/, homedir()) }));
+    this.#folders = folders.map((f) => ({ ...f, path: expandHome(f.path) }));
   }
 
   async detect(): Promise<SourceFolder[]> {
@@ -112,10 +112,11 @@ export class ClaudeCodeSource implements SessionSource {
       }
     }
 
-    const ownFolder = join(homedir(), '.evdnt', 'ai');
+    // Claude Code records the folder without symlinks.
+    const ownFolders = [aiFolder(), await realpath(aiFolder()).catch(aiFolder)];
     const result: SessionInfo[] = [];
     for (const session of sessions.values()) {
-      if (!session.cwd || isInside(ownFolder, session.cwd)) continue;
+      if (!session.cwd || ownFolders.some((own) => isInside(own, session.cwd))) continue;
       const entries = usefulEntries(session);
       if (entries.length === 0) continue;
       const info: SessionInfo = {

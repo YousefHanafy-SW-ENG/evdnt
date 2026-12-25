@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { vi } from 'vitest';
-import type { AiProvider, ItemText, SummaryResult } from '../src/index';
+import type { AiProvider, AiStatus, ItemText, SummaryResult } from '../src/index';
 
 export const EMAIL = 'me@example.com';
 
@@ -36,6 +36,7 @@ export function createHome() {
   vi.stubEnv('USERPROFILE', home);
   vi.stubEnv('DATABASE_URL', '');
   vi.stubEnv('DATABASE_AUTH_TOKEN', '');
+  for (const name of ['EVDNT_HOME', 'EVDNT_AI', 'EVDNT_PASSWORD', 'CLAUDE_CONFIG_DIR']) vi.stubEnv(name, '');
   vi.stubEnv('GIT_CONFIG_GLOBAL', join(home, '.gitconfig'));
   vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
   write('.gitconfig', `[user]\n\tname = Me\n\temail = ${EMAIL}\n`);
@@ -89,6 +90,8 @@ export function mockAi() {
     name: 'mock',
     calls: 0,
     dayInputs: [] as string[],
+    status: { status: 'ready' } as AiStatus,
+    check: async () => ai.status,
     mergeInputs: [] as string[],
     /** Items, or a failure, for one project day. */
     onDay: (_input: string): ItemText[] | Failure | Promise<ItemText[]> => [item('Cart')],

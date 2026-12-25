@@ -7,6 +7,8 @@ export default defineConfig({
     alias: { '@evdnt/core': fileURLToPath(new URL('./packages/core/src/index.ts', import.meta.url)) },
   },
   test: {
+    // Never the evdnt folder of the person running the tests.
+    env: { EVDNT_HOME: '' },
     include: ['packages/*/{src,test}/**/*.test.{ts,tsx}'],
   },
 });

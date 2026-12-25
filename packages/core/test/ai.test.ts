@@ -47,6 +47,7 @@ describe('summarizeDay', () => {
     const provider: AiProvider = {
       name: 'mock',
       calls: 0,
+      check: async () => ({ status: 'ready' }),
       async summarize(prompt, input) {
         prompts.push(prompt.instructions);
         inputs.push(input);
@@ -242,6 +243,24 @@ else {
   test('says when claude is not installed', async () => {
     vi.stubEnv('PATH', home);
     expect(existsSync(join(home, 'claude'))).toBe(false);
-    expect(await run()).toMatchObject({ status: 'unavailable', cause: 'not_installed' });
+    const provider = new ClaudeCodeProvider();
+    expect(await summarizeDay(provider, day())).toMatchObject({ cause: 'not_installed' });
+    expect(provider.calls).toBe(0);
+    const fix = expect.stringContaining('npm install');
+    expect(await provider.check()).toEqual({ status: 'not_installed', fix });
+  });
+
+  test.each([
+    ['ready', '{"loggedIn": true, "email": "me@example.com"}', 0],
+    ['not_signed_in', '{"loggedIn": false}', 1],
+    ['unknown', 'error: unknown command', 1],
+  ])('check: %s', async (status, output, code) => {
+    const script = `#!/bin/sh\n[ "$1 $2" = "auth status" ] && echo '${output}'\nexit ${code}\n`;
+    writeFileSync(join(home, 'claude'), script, { mode: 0o755 });
+    const provider = new ClaudeCodeProvider();
+    const result = await provider.check();
+    expect(result.status).toBe(status);
+    expect(JSON.stringify(result)).not.toContain('me@example.com');
+    expect(provider.calls).toBe(0);
   });
 });

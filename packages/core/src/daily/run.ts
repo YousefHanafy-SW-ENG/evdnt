@@ -1,10 +1,24 @@
 import { eq } from 'drizzle-orm';
-import { matchItems, summarizeDay, type AiProvider, type SummaryResult } from '../ai/index';
-import { captureSessions, ClaudeCodeSource, dayWindow, localDate } from '../capture/index';
-import { readConfig } from '../config';
+import { matchItems, summarizeDay, type AiProvider, type FailureCause, type SummaryResult } from '../ai/index';
+import {
+  addDays,
+  captureSessions,
+  ClaudeCodeSource,
+  datesBetween,
+  dayWindow,
+  localDate,
+} from '../capture/index';
+import { protectConfig, readConfig, type Config } from '../config';
 import { openDatabase, type Database } from '../db/client';
 import { projects } from '../db/schema';
-import { GitError, readCommits, type Commit } from '../git/index';
+import {
+  findUnlistedEmails,
+  GitError,
+  readCommits,
+  unlistedEmailHint,
+  type Commit,
+} from '../git/index';
+import { expandHome } from '../home';
 import { redact } from '../redact/index';
 import { findChangedDays, type DayInput, type SessionOfDay } from './inputs';
 import { itemsBeforeDay, toText } from './items';
@@ -15,7 +29,7 @@ import { ProjectFinder } from './projects';
 import { saveDay, type DayText, type SavedItem } from './save';
 
 /** Days covered when there is no last run. */
-const FIRST_RUN_DAYS = 7;
+export const FIRST_RUN_DAYS = 7;
 /** Entries this close to a day are compared with its new entries. */
 const MERGE_DAYS = 30;
 
@@ -35,6 +49,8 @@ export interface DailyOptions {
 export interface DailyResult {
   finished: number;
   unfinished: number;
+  /** Why the AI could not be asked at all, or not anymore. */
+  aiProblem?: FailureCause;
 }
 
 /** Everything plain `evdnt` does, up to opening the dashboard. */
@@ -42,8 +58,9 @@ export async function runDaily(options: DailyOptions): Promise<DailyResult> {
   const release = await acquireRunLock();
   try {
     const config = await readConfig();
+    await protectConfig();
     const machine = await machineName();
-    const db = await openDatabase();
+    const db = await openDatabase({ url: config.databaseUrl, authToken: config.databaseAuthToken });
     try {
       return await run(db, { ...options, ...config, machine });
     } finally {
@@ -54,7 +71,7 @@ export async function runDaily(options: DailyOptions): Promise<DailyResult> {
   }
 }
 
-type RunOptions = DailyOptions & Awaited<ReturnType<typeof readConfig>> & { machine: string };
+type RunOptions = DailyOptions & Config & { machine: string };
 
 async function run(db: Database, options: RunOptions): Promise<DailyResult> {
   const { provider, machine, onEvent = () => {} } = options;
@@ -79,9 +96,12 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
   }
   const claudeCode = new ClaudeCodeSource(options.sources.filter((s) => s.tool === 'claude_code'));
   const folders = await claudeCode.detect();
-  if (folders.length === 0) {
-    const paths = options.sources.map((s) => s.path).join(', ');
-    warn(`No Claude Code sessions found in ${paths}.`);
+  const found = new Set(folders.map((f) => f.path));
+  const missing = options.sources.filter(
+    (s) => s.tool === 'claude_code' && !found.has(expandHome(s.path)),
+  );
+  if (missing.length > 0) {
+    warn(`No Claude Code sessions found in ${missing.map((s) => s.path).join(', ')}.`);
   }
 
   // Which days?
@@ -105,9 +125,7 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
   if (whole.brokenLines > 0) warn(`Skipped ${whole.brokenLines} broken lines in session files.`);
   const activeDates = new Set(unfinishedDates);
   for (const { startedAt: from, endedAt: to } of whole.projects.flatMap((p) => p.sessions)) {
-    for (let date = localDate(from); date <= localDate(to); date = addDays(date, 1)) {
-      if (isWanted(date)) activeDates.add(date);
-    }
+    datesBetween(from, to).filter(isWanted).forEach((date) => activeDates.add(date));
   }
   const finder = new ProjectFinder(db, warnUnread);
   const sessionsByDate = new Map<string, SessionOfDay[]>();
@@ -127,6 +145,7 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
   const visibleRows = await db.select().from(projects).where(eq(projects.hidden, false));
   const visible = new Map(visibleRows.map((p) => [p.id, p]));
   const commitsByProject = new Map<string, Commit[]>();
+  const unlistedEmails = new Set<string>();
   for (const [projectId, repoFolders] of finder.folders) {
     if (!visible.has(projectId)) continue;
     const list: Commit[] = [];
@@ -135,6 +154,8 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
         const repo = await readCommits(folder, wholeWindow, options.emails);
         if (repo?.warning) warnUnread(repo.warning);
         list.push(...(repo?.commits ?? []));
+        const unlisted = await findUnlistedEmails(folder, wholeWindow, options.emails);
+        unlisted.forEach((email) => unlistedEmails.add(email));
       } catch (error) {
         if (!(error instanceof GitError)) throw error;
         warnUnread(error.message);
@@ -168,7 +189,10 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
       const written = stopped
         ? { unfinished: stopped }
         : await writeText(db, provider, input, (what) => progress(`${step}: ${what}`));
-      if ('isFinal' in written && written.isFinal) stopped = written.unfinished;
+      if ('stop' in written && written.stop) {
+        stopped = written.unfinished;
+        result.aiProblem = written.stop;
+      }
       const items = await saveDay(db, input, written, machine);
       if ('unfinished' in written) {
         result.unfinished++;
@@ -192,10 +216,16 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
       await setMeta(db, metaKeys.lastRun(machine, path), startedAt.toISOString());
     }
   }
+  // Last, so that it is not lost between the entries.
+  for (const email of unlistedEmails) {
+    const line = unlistedEmailHint(email).join(' ');
+    warn(line[0]!.toUpperCase() + line.slice(1));
+  }
   return result;
 }
 
-type Written = { text: DayText } | { unfinished: string; isFinal: boolean };
+/** `stop` is set when asking the AI again is pointless in this run. */
+type Written = { text: DayText } | { unfinished: string; stop?: FailureCause };
 
 /** The AI part of one project day: a summary, then a comparison with recent entries. */
 async function writeText(
@@ -233,14 +263,13 @@ async function writeText(
 }
 
 function failed(result: Exclude<SummaryResult<unknown>, { status: 'ok' }>): Written {
-  const isFinal =
-    result.status === 'unavailable' &&
-    ['usage_limit', 'not_signed_in', 'not_installed'].includes(result.cause);
-  return { unfinished: oneLine(result.reason), isFinal };
+  const cause = result.status === 'unavailable' ? result.cause : undefined;
+  const isFinal = cause && ['usage_limit', 'not_signed_in', 'not_installed'].includes(cause);
+  return { unfinished: oneLine(result.reason), stop: isFinal ? cause : undefined };
 }
 
 /** Database errors repeat the whole query, with its data; the cause has the short reason. */
-function reasonOf(error: unknown): string {
+export function reasonOf(error: unknown): string {
   const { cause } = error as { cause?: unknown };
   return oneLine(cause instanceof Error ? cause.message : String((error as Error).message ?? error));
 }
@@ -248,9 +277,4 @@ function reasonOf(error: unknown): string {
 function oneLine(text: string): string {
   const line = redact(text).text.replace(/\s+/g, ' ').trim();
   return line.length > 300 ? `${line.slice(0, 300)}…` : line;
-}
-
-function addDays(date: string, count: number): string {
-  const [year, month, day] = date.split('-').map(Number) as [number, number, number];
-  return localDate(new Date(year, month - 1, day + count));
 }

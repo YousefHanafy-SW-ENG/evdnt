@@ -20,6 +20,7 @@ test('--help --all adds the extras', () => {
     'evdnt online',
     'evdnt doctor',
     'evdnt folder <path> <label>',
+    'evdnt email <address>',
     'evdnt report <period>',
     'evdnt export',
     'evdnt import <file>',
@@ -29,7 +30,7 @@ test('--help --all adds the extras', () => {
 test('--days and --no-open appear only with --all', () => {
   const plain = createProgram().helpInformation();
   const all = createProgram({ showExtras: true }).helpInformation();
-  for (const flag of ['--days', '--no-open']) {
+  for (const flag of ['--days', '--no-open', '--yes']) {
     expect(plain).not.toContain(flag);
     expect(all).toContain(flag);
   }

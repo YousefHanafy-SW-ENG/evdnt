@@ -1,5 +1,6 @@
 import { Argument, Command, InvalidArgumentError, Option } from 'commander';
 import pkg from '../package.json';
+import { addEmailCommand, addFolderCommand, doctorCommand } from './setup';
 import { runEvdnt } from './run';
 
 function stub(name: string, step: number) {
@@ -44,8 +45,11 @@ export function createProgram({ showExtras = false } = {}): Command {
         .hideHelp(!showExtras),
     )
     .addOption(new Option('--no-open', 'do not open the browser').hideHelp(!showExtras))
+    .addOption(
+      new Option('--yes', 'start the first run without waiting for Enter').hideHelp(!showExtras),
+    )
     .addOption(new Option('--all', 'with --help, also show the extras').hideHelp(!showExtras))
-    .action((options: { days?: number }) => runEvdnt(options));
+    .action((options: { days?: number; yes?: boolean }) => runEvdnt(options));
 
   const mainCommands = [
     program
@@ -55,7 +59,7 @@ export function createProgram({ showExtras = false } = {}): Command {
     program
       .command('doctor')
       .description('Find what is broken and say how to fix it')
-      .action(stub('evdnt doctor', 7)),
+      .action(() => doctorCommand()),
   ];
 
   program
@@ -63,7 +67,12 @@ export function createProgram({ showExtras = false } = {}): Command {
     .description('Add another session folder')
     .argument('<path>', 'session folder, such as ~/.claude-work')
     .argument('<label>', 'account label, such as work')
-    .action(stub('evdnt folder', 7));
+    .action(addFolderCommand);
+  program
+    .command('email')
+    .description('Add another email you commit with')
+    .argument('<address>', 'such as the private noreply address from GitHub')
+    .action(addEmailCommand);
   program
     .command('report')
     .description('Print a week, month or year report as markdown')

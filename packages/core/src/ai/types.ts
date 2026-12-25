@@ -15,11 +15,21 @@ export type SummaryResult<T> =
   /** The AI could not answer now. Save the stats and try this day again on the next run. */
   | { status: 'unavailable'; cause: FailureCause; reason: string };
 
+/** Whether an AI tool can be used, and what to do if not. */
+export interface AiStatus {
+  /** `unknown` when it is installed but does not say whether it is signed in. */
+  status: 'ready' | 'not_installed' | 'not_signed_in' | 'unknown';
+  /** What the user has to do, as a full sentence. */
+  fix?: string;
+}
+
 /** One AI tool that can write summaries. */
 export interface AiProvider {
   readonly name: string;
   /** How often the AI was asked so far, retries included. */
   readonly calls: number;
+  /** Looks at the tool itself, without asking the AI anything, so it costs nothing. */
+  check(): Promise<AiStatus>;
   /** `input` is data, already redacted. Never throws for a failure of the AI itself. */
   summarize<T>(prompt: Prompt<T>, input: string): Promise<SummaryResult<T>>;
 }

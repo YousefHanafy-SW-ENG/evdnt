@@ -62,7 +62,7 @@ export async function readCommits(
 ): Promise<RepoCommits | undefined> {
   const repoKey = await findRepoKey(folder);
   if (!repoKey) return undefined;
-  const ownEmail = await optional(folder, ['config', '--get', 'user.email']);
+  const ownEmail = await userEmail(folder);
   const emails = new Set(
     [ownEmail, ...extraEmails].map((e) => e.trim().toLowerCase()).filter(Boolean),
   );
@@ -76,6 +76,49 @@ export async function readCommits(
     if (!(error instanceof GitError)) throw error;
     return { repoKey, commits: [], warning: error.message };
   }
+}
+
+/** Git's `user.email` in a folder, or an empty string. */
+export async function userEmail(folder: string): Promise<string> {
+  return (await optional(folder, ['config', '--get', 'user.email'])).trim();
+}
+
+/**
+ * Emails of commits in the window that have the user's git name, but are not `user.email` or one of
+ * `extraEmails`. A colleague can have the same name, so these are only for asking the user.
+ */
+export async function findUnlistedEmails(
+  folder: string,
+  window: TimeWindow,
+  extraEmails: string[] = [],
+): Promise<string[]> {
+  const name = (await optional(folder, ['config', '--get', 'user.name'])).trim().toLowerCase();
+  if (!name) return [];
+  const listed = [await userEmail(folder), ...extraEmails].map((e) => e.trim().toLowerCase());
+  const head = await optional(folder, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+  const output = await optional(folder, [
+    ...['log', '--branches', ...(head ? ['HEAD'] : []), '--no-merges', '--no-use-mailmap'],
+    ...['--no-show-signature', '--no-color', '--encoding=UTF-8'],
+    ...[`--since=${window.start.toISOString()}`, '--format=%at%x00%ae%x00%an', '--'],
+  ]);
+  const found = new Map<string, string>();
+  for (const line of output.split('\n')) {
+    const [seconds, email = '', author = ''] = line.split('\0');
+    const at = new Date(Number(seconds) * 1000);
+    if (author.trim().toLowerCase() !== name || !(at >= window.start && at < window.end)) continue;
+    // Anyone can put anything in a commit, and this ends up in a command to paste into a shell.
+    if (!/^\w[\w.+%-]*@[\w.-]+$/.test(email) || listed.includes(email.toLowerCase())) continue;
+    found.set(email.toLowerCase(), email);
+  }
+  return [...found.values()];
+}
+
+/** What to tell the user about an email from `findUnlistedEmails`, and what to do about it. */
+export function unlistedEmailHint(email: string): [text: string, fix: string] {
+  return [
+    `recent commits with your name use ${email}, which evdnt does not count as yours.`,
+    `If it is yours, run: evdnt email ${email}`,
+  ];
 }
 
 async function remoteKey(folder: string): Promise<string | undefined> {

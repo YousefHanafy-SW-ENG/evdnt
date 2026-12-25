@@ -9,6 +9,8 @@ let out: string[];
 
 beforeEach(() => {
   home = createHome();
+  // Not the first run.
+  home.write('.evdnt/machine', 'test-laptop\n');
   out = [];
   vi.spyOn(console, 'log').mockImplementation((line) => void out.push(line));
   vi.spyOn(console, 'error').mockImplementation((line) => void out.push(line));
