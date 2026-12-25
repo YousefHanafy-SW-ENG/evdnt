@@ -412,6 +412,8 @@ Check: `evdnt doctor` lists each tool as supported or experimental, and a broken
 
 **14. Launch**
 
+The first launch is from the GitHub repo: people clone and build it, as in the README. The npm package below comes later.
+
 ```text
 Read CLAUDE.md. Write the README: one-line pitch, demo GIF placeholder, 30-second quick start, privacy section, supported and experimental tools with how to report a problem, roadmap, contributing guide. Make `npx evdnt` work from the published package, add a GitHub Actions workflow for tests and npm publish on tag.
 ```
