@@ -19,7 +19,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/timeline-dark.png">
-    <img src="docs/images/timeline-light.png" alt="The evdnt timeline: work grouped by day, with one entry open beside the list" width="900">
+    <img src="docs/images/timeline-light.png" alt="The evdnt timeline: a month of work as blocks by day and project, its numbers, and one entry open beside the list" width="900">
   </picture>
 </p>
 
@@ -72,15 +72,17 @@ For each real piece of work, evdnt writes an entry like this one:
 
 The dashboard puts those entries to work:
 
-- **Timeline:** what you did, day by day. Edit any entry, and evdnt never overwrites your text.
-- **Interview prep:** star your best entries. Then see the question, answer out loud, then check your story.
-- **Resume bullets:** tick the ones that fit the job and copy a finished section.
+- **Timeline:** your month at a glance. One block per entry, stacked by day and colored by project, with a star on your best stories. Beside it, the numbers of the month: how many entries, work days in a row, the change from last month, and tech you used for the first time. Pick a project (or press 1 to 5) or a day to narrow it down, or press Replay month to watch it build day by day. Below are the newest days, with one entry open beside them. Edit any entry or move it to another project, and evdnt never overwrites your text.
+- **Interview prep:** star your best entries. Then see the question, answer out loud within a minute, then check your story.
+- **Resume bullets:** search your bullets, tick the ones that fit the job, and copy a finished section that pastes as a real list in Word and Google Docs.
 - **Reports:** a week, month or year in one page, written when you ask for it, ready to copy as Markdown.
-- **Projects and stats:** how many entries each project has, and which tech you used most.
+- **Projects and Your year:** how many entries each project has, your year month by month, and which tech you used most.
+
+All numbers come from your log, never from the AI. The menu shows each AI tool you use and whether it is up to date or waiting, for example because it is signed out, and what to run to fix it. Press ⌘K (Ctrl+K) to search everything. The dashboard has a light and a dark theme, follows your system by default, and works on a phone-sized window.
 
 <p align="center">
-  <img src="docs/images/interview.png" alt="Interview prep: one question with its story hidden" width="440">
-  <img src="docs/images/bullets.png" alt="Resume bullets: ticked bullets building a CV section" width="440">
+  <img src="docs/images/interview.png" alt="Interview prep: one question, a one-minute timer and the story hidden until you ask for it" width="440">
+  <img src="docs/images/bullets.png" alt="Resume bullets: bullets to tick beside the CV section they build" width="440">
 </p>
 
 ## Commands
