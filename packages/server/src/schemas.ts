@@ -34,6 +34,7 @@ export const itemPatchSchema: z.ZodType<ItemPatch> = z
     star: z.boolean(),
     usedInInterview: z.boolean(),
     hidden: z.boolean(),
+    projectId: z.uuid(),
   })
   .partial()
   .refine(isGiven, NOTHING);
@@ -89,3 +90,4 @@ export const projectsQuery = z.strictObject({ hidden: flag.default(false) });
 export const reportsQuery = z.strictObject({ period: period.default('month'), date: z.iso.date().optional() });
 export const searchQuery = z.strictObject({ q: name });
 export const noQuery = z.strictObject({});
+export const statsQuery = z.strictObject({ year: z.string().regex(/^\d{4}$/, 'Use a year such as 2026').optional() });

@@ -72,7 +72,8 @@ export async function getProjects(signal?: AbortSignal): Promise<ProjectsReply> 
   return { month: on.month, projects };
 }
 
-export const getStats = (signal?: AbortSignal) => request<StatsReply>('/stats', { signal });
+export const getStats = (year: string | undefined, signal?: AbortSignal) =>
+  request<StatsReply>(year ? `/stats?year=${year}` : '/stats', { signal });
 
 export const search = (text: string, signal?: AbortSignal) =>
   request<SearchReply>(`/search?${new URLSearchParams({ q: text })}`, { signal });

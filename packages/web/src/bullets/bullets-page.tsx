@@ -1,10 +1,10 @@
 import type { WorkItem } from '@evdnt/server/types';
-import { Copy } from 'lucide-react';
-import type { ReactNode } from 'react';
-import { useSearchParams } from 'react-router';
+import { useState, type ReactNode } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
-import { FilterLinks } from '@/components/filter-links';
-import { PageHeader } from '@/components/page-header';
+import { PageHeader, SCREEN_BODY, ScreenBody } from '@/components/page-header';
+import { ProjectDot } from '@/components/project-dot';
+import { SelectField } from '@/components/select-field';
 import { EmptyState, ErrorState, Skeleton, StaleNote } from '@/components/states';
 import { Button } from '@/components/ui/button';
 import { copyText } from '@/lib/clipboard';
@@ -12,53 +12,55 @@ import { plural } from '@/lib/dates';
 import { useItems } from '@/lib/queries';
 import { usePageTitle } from '@/lib/use-page-title';
 import { useStoredState } from '@/lib/use-stored-state';
+import { cn } from '@/lib/utils';
 import { parseSection, sectionToCopy, type Section } from './section';
 
 export function BulletsPage() {
   usePageTitle('Resume bullets');
   const items = useItems();
   const withBullet = items.data?.items.filter((item) => item.resumeBullet) ?? [];
+  if (items.data && withBullet.length > 0) return <Builder items={withBullet} error={items.error} />;
   return (
     <>
-      <PageHeader title="Resume bullets">Tick what fits the job and watch the section build itself</PageHeader>
-      {items.data && <StaleNote error={items.error} />}
+      <PageHeader title="Resume bullets" />
       {items.isPending ? (
-        <div role="status" aria-label="Loading your bullets" className="mt-6">
-          <Skeleton className="h-[46px] w-90 max-w-full rounded-xl" />
-          <div className="mt-5 flex gap-8">
-            <Skeleton className="h-130 flex-[1.2_1_420px] rounded-2xl" />
-            <Skeleton className="h-70 flex-[1_1_360px] rounded-2xl phone:hidden" />
-          </div>
-        </div>
-      ) : !items.data ? (
-        <div className="mt-6">
-          <ErrorState title="Your bullets could not be loaded" error={items.error!} onRetry={() => void items.refetch()} />
-        </div>
-      ) : withBullet.length === 0 ? (
-        <div className="mt-6">
-          <EmptyState title="No resume bullets yet">
-            <p>
-              evdnt writes one for each piece of work. Run <code className="font-mono text-foreground">evdnt</code> at the
-              end of a day and they show up here.
-            </p>
-          </EmptyState>
+        <div role="status" aria-label="Loading your bullets" className={cn('flex gap-8', SCREEN_BODY)}>
+          <Skeleton className="h-130 flex-[1.1_1_420px] rounded-xl" />
+          <Skeleton className="h-140 flex-[1_1_440px] rounded-xl phone:hidden" />
         </div>
       ) : (
-        <Builder items={withBullet} />
+        <ScreenBody>
+          {!items.data ? (
+            <ErrorState title="Your bullets could not be loaded" error={items.error!} onRetry={() => void items.refetch()} />
+          ) : (
+            <EmptyState title="No resume bullets yet">
+              <p>
+                evdnt writes one for each piece of work. Run <code className="font-mono text-foreground">evdnt</code> at
+                the end of a day and they show up here.
+              </p>
+            </EmptyState>
+          )}
+        </ScreenBody>
       )}
     </>
   );
 }
 
-function Builder({ items }: { items: WorkItem[] }) {
+/** Finds a word in the bullet or its tech, whatever its case. */
+const hasWord = (item: WorkItem, word: string) =>
+  `${item.resumeBullet} ${item.tech.join(' ')}`.toLowerCase().includes(word.trim().toLowerCase());
+
+function Builder({ items, error }: { items: WorkItem[]; error: Error | null }) {
   const [params] = useSearchParams();
+  const navigate = useNavigate();
   const [section, setSection] = useStoredState('evdnt-resume', parseSection);
+  const [word, setWord] = useState('');
 
   const project = params.get('project') ?? undefined;
   const projects = [...new Map(items.map((item) => [item.project.id, item.project])).values()].sort(
     (a, b) => a.color - b.color,
   );
-  const shown = project ? items.filter((item) => item.project.id === project) : items;
+  const shown = items.filter((item) => (!project || item.project.id === project) && hasWord(item, word));
   // From all entries, so the filter never takes a bullet out of the section.
   const picked = items.filter((item) => section.ticked.includes(item.id));
   const missing = section.ticked.filter((id) => !items.some((item) => item.id === id));
@@ -78,60 +80,73 @@ function Builder({ items }: { items: WorkItem[] }) {
   const copyButton = {
     onClick: copy,
     disabled: picked.length === 0,
-    children: (
-      <>
-        <Copy aria-hidden />
-        {picked.length > 0 ? `Copy ${plural(picked.length, 'bullet', 'bullets')}` : 'Copy bullets'}
-      </>
-    ),
+    children: picked.length > 0 ? `Copy ${plural(picked.length, 'bullet', 'bullets')}` : 'Copy bullets',
   };
 
   return (
     <>
-      <div className="mt-6">
-        <FilterLinks
-          label="Filter by project"
-          options={[{ id: undefined, name: 'All work' }, ...projects]}
-          selected={project}
-          to={(id) => (id ? `/bullets?project=${id}` : '/bullets')}
+      <PageHeader title="Resume bullets">
+        <label className="phone:w-full">
+          <span className="sr-only">Find a bullet</span>
+          <input
+            type="search"
+            value={word}
+            onChange={(event) => setWord(event.target.value)}
+            placeholder="Find a word, such as Flutter"
+            className="min-h-10 w-[250px] rounded-[9px] bg-secondary px-3 placeholder:text-muted-foreground phone:w-full"
+          />
+        </label>
+        <SelectField
+          label="Project"
+          value={project ?? ''}
+          onChange={(id) => void navigate(id ? `/bullets?project=${id}` : '/bullets', { preventScrollReset: true })}
+          options={[{ value: '', name: 'All projects' }, ...projects.map((p) => ({ value: p.id, name: p.name }))]}
         />
-      </div>
-      <div className="mt-5 flex items-start gap-8 phone:flex-col phone:items-stretch phone:gap-6">
-        {shown.length === 0 ? (
-          <div className="min-w-0 flex-[1.2_1_420px]">
-            <EmptyState title="No bullets in this project">Pick another project above.</EmptyState>
-          </div>
-        ) : (
-          <fieldset className="min-w-0 flex-[1.2_1_420px] rounded-2xl border bg-card p-1.5 shadow-panel phone:flex-none">
-            <legend className="sr-only">Bullets</legend>
-            {shown.map((item) => (
+      </PageHeader>
+      <StaleNote error={error} />
+      <div className="flex flex-wrap items-stretch phone:flex-col phone:gap-6">
+        <fieldset className="flex min-w-0 flex-[1.1_1_420px] flex-col gap-0.5 desktop:px-4 desktop:pt-1 desktop:pb-8 phone:-mx-3 phone:flex-none">
+          <legend className="sr-only">Bullets</legend>
+          {shown.length === 0 && (
+            <p className="m-3 text-muted-foreground">
+              {word.trim() ? 'No bullet has that word.' : 'No bullets in this project. Pick another project above.'}
+            </p>
+          )}
+          {shown.map((item) => {
+            const isTicked = section.ticked.includes(item.id);
+            return (
               <label
                 key={item.id}
-                className="flex cursor-pointer gap-3.5 rounded-xl px-3.5 py-[13px] transition-colors duration-100 hover:bg-accent"
+                className={cn(
+                  'flex cursor-pointer gap-3.5 rounded-[10px] p-3 transition-colors duration-100 hover:bg-secondary',
+                  isTicked && 'bg-secondary',
+                )}
               >
-                <input
-                  type="checkbox"
-                  checked={section.ticked.includes(item.id)}
-                  onChange={() => toggle(item.id)}
-                  className="mt-[3px] size-5 shrink-0 accent-primary"
-                />
-                <span className="flex min-w-0 flex-col break-words">
-                  <span>{item.resumeBullet}</span>
-                  <span className="text-sm text-muted-foreground">{[item.project.name, ...item.tech].join(', ')}</span>
+                <input type="checkbox" checked={isTicked} onChange={() => toggle(item.id)} className={TICK} />
+                <span className="min-w-0 flex-1 break-words">
+                  <span className="block font-medium">{item.resumeBullet}</span>
+                  <span className="mt-0.5 flex items-center gap-[7px] text-sm text-muted-foreground">
+                    <ProjectDot project={item.project} />
+                    {[item.project.name, ...item.tech].join(', ')}
+                  </span>
                 </span>
+                {item.star && <StarMark />}
               </label>
-            ))}
-          </fieldset>
-        )}
-        <div className="sticky top-6 min-w-0 flex-[1_1_360px] phone:static phone:mb-16 phone:flex-none">
+            );
+          })}
+        </fieldset>
+        <div className="flex min-w-0 flex-[1_1_440px] flex-col gap-4 desktop:border-l desktop:px-8 desktop:pt-4 desktop:pb-10 phone:mb-16 phone:flex-none">
           <Preview
             section={section}
             onChange={(change) => setSection((old) => ({ ...old, ...change }))}
             bullets={picked}
-            copyButton={<Button {...copyButton} className="mt-[26px] self-start border-foreground bg-foreground text-background hover:bg-foreground/85 phone:hidden" />}
           />
+          <div className="flex flex-wrap items-center gap-3 phone:hidden">
+            <Button {...copyButton} variant="default" className="min-h-12 px-5" />
+            <span className="text-sm text-muted-foreground">Pastes as a real list in Word and Google Docs</span>
+          </div>
           {missing.length > 0 && (
-            <p className="mt-3 text-sm text-muted-foreground">
+            <p className="text-sm text-muted-foreground">
               {plural(missing.length, 'ticked bullet is', 'ticked bullets are')} not in your log now. The entry is hidden, its
               project is off, or evdnt wrote its day again.{' '}
               <button
@@ -152,18 +167,29 @@ function Builder({ items }: { items: WorkItem[] }) {
   );
 }
 
+/** A square tick in the colors of the design, with the browser's own checkbox behind it. */
+const TICK =
+  "mt-0.5 size-5 flex-none cursor-pointer appearance-none rounded-md shadow-[inset_0_0_0_1.5px_var(--mu)] checked:bg-primary checked:shadow-none checked:after:mt-[2.5px] checked:after:ml-[6.5px] checked:after:block checked:after:h-2.5 checked:after:w-[5px] checked:after:rotate-45 checked:after:border-r-2 checked:after:border-b-2 checked:after:border-primary-foreground checked:after:content-['']";
+
+function StarMark() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 20 20" role="img" aria-label="Star story" className="mt-1 shrink-0 fill-star-fill">
+      <path d="M10 1.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L10 14.9l-5.2 2.8 1-5.9L1.5 7.7l5.9-.8z" />
+    </svg>
+  );
+}
+
 interface PreviewProps {
   section: Section;
   onChange: (change: Partial<Section>) => void;
   bullets: WorkItem[];
-  copyButton: ReactNode;
 }
 
-/** The section as it will look in the CV. Its first two lines are inputs that look like text. */
-function Preview({ section, onChange, bullets, copyButton }: PreviewProps) {
-  const field = (name: 'role' | 'company' | 'dates', label: string) => ({
+/** The section as it will look in the CV, on white paper in both themes. Role, company and dates are fields. */
+function Preview({ section, onChange, bullets }: PreviewProps) {
+  const field = (name: 'role' | 'company' | 'dates', label: string, placeholder: string) => ({
     'aria-label': label,
-    placeholder: `[${label.toUpperCase()}]`,
+    placeholder,
     value: section[name],
     maxLength: 200,
     onChange: (event: { target: { value: string } }) => onChange({ [name]: event.target.value }),
@@ -171,20 +197,17 @@ function Preview({ section, onChange, bullets, copyButton }: PreviewProps) {
   return (
     <section
       aria-label="Preview"
-      className="paper flex flex-col rounded-2xl border bg-card p-8 text-foreground shadow-panel"
+      className="paper flex min-h-140 flex-col rounded-md bg-background px-11 pt-10 pb-12 text-foreground shadow-[0_1px_3px_rgb(0_0_0/0.18),0_18px_40px_rgb(0_0_0/0.16)] phone:min-h-0 phone:px-6 phone:py-7"
     >
-      <input {...field('role', 'Role')} className={`${INLINE} w-full text-xl font-[650]`} />
-      <div className="mt-0.5 mb-[18px] flex flex-wrap items-center text-muted-foreground">
-        <input {...field('company', 'Company')} className={`${INLINE} field-sizing-content`} />
-        <span aria-hidden className="mr-1.5">
-          ,
-        </span>
-        <input {...field('dates', 'Dates')} className={`${INLINE} field-sizing-content`} />
+      <input {...field('role', 'Role', 'Your role')} className={`${FIELD} text-[22px] font-[650] tracking-[-0.015em]`} />
+      <div className="mt-1.5 mb-[22px] flex gap-3.5">
+        <input {...field('company', 'Company', 'Company')} className={FIELD} />
+        <input {...field('dates', 'Dates', 'Dates')} className={FIELD} />
       </div>
       {bullets.length === 0 ? (
         <p className="text-muted-foreground">Tick a bullet to start the section.</p>
       ) : (
-        <ul className="flex list-disc flex-col gap-2.5 pl-5">
+        <ul className="flex list-disc flex-col gap-2.5 pl-5 text-base">
           {bullets.map((item) => (
             <li key={item.id} className="break-words">
               {item.resumeBullet}
@@ -192,11 +215,10 @@ function Preview({ section, onChange, bullets, copyButton }: PreviewProps) {
           ))}
         </ul>
       )}
-      {copyButton}
     </section>
   );
 }
 
-/** Lines up with the text around it; a border shows on hover, and the focus ring while typing. */
-const INLINE =
-  '-mx-1.5 max-w-[calc(100%+12px)] min-w-11 rounded-md border border-transparent bg-transparent px-1.5 placeholder:text-muted-foreground hover:border-border phone:min-h-11';
+/** A text field with a dashed line, so it is clear that it can be typed in. */
+const FIELD =
+  '-ml-2 w-full min-w-0 rounded-[7px] border border-dashed border-[#c3c8ce] bg-transparent px-2 py-1 text-foreground placeholder:text-muted-foreground phone:min-h-11';

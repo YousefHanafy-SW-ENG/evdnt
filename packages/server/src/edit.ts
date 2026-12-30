@@ -1,10 +1,10 @@
-import { projects, reports, reportVersion, workItems, type Database } from '@evdnt/core';
-import { eq } from 'drizzle-orm';
+import { days, projects, reports, reportVersion, workItems, type Database } from '@evdnt/core';
+import { and, eq } from 'drizzle-orm';
 import { notFound } from './errors';
 import type { ItemPatch, ProjectPatch, ReportPatch } from './types';
 
 /** These say something about the entry instead of being its text, so no run ever writes them. */
-const TOGGLES = ['star', 'usedInInterview', 'hidden'];
+const TOGGLES = ['star', 'usedInInterview', 'hidden', 'projectId'];
 
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 
@@ -28,11 +28,13 @@ export class Editor {
           JSON.stringify(value) !== JSON.stringify(item[field as keyof ItemPatch]),
       );
       if (changed.length === 0) return;
+      const move = patch.projectId !== undefined && patch.projectId !== item.projectId;
+      const dayId = move ? { dayId: await dayIn(tx, patch.projectId!, item.dayId) } : {};
       const edited = changed.map(([field]) => field).filter((field) => !TOGGLES.includes(field));
       const editedFields = [...new Set([...item.editedFields, ...edited])];
       await tx
         .update(workItems)
-        .set({ ...Object.fromEntries(changed), editedFields })
+        .set({ ...Object.fromEntries(changed), ...dayId, editedFields })
         .where(eq(workItems.id, id));
     });
   }
@@ -65,4 +67,17 @@ export class Editor {
     this.#last = result.catch(() => {});
     return result;
   }
+}
+
+/** The same day as `dayId`, in another project. Made without a summary when that project has none. */
+async function dayIn(tx: Transaction, projectId: string, dayId: string): Promise<string> {
+  const [project] = await tx.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId));
+  if (!project) throw notFound('This project');
+  const [{ date }] = (await tx.select({ date: days.date }).from(days).where(eq(days.id, dayId))) as [{ date: string }];
+  await tx.insert(days).values({ date, projectId }).onConflictDoNothing();
+  const [day] = await tx
+    .select({ id: days.id })
+    .from(days)
+    .where(and(eq(days.date, date), eq(days.projectId, projectId)));
+  return day!.id;
 }

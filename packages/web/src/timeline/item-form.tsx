@@ -90,7 +90,7 @@ export function ItemForm({ item, top, onDone }: ItemFormProps) {
     try {
       const saved = await edit.mutateAsync({ id: item.id, patch: changes });
       const isRedacted = Object.entries(changes).some(
-        ([name, value]) => JSON.stringify(saved[name as keyof ItemPatch]) !== JSON.stringify(value),
+        ([name, value]) => JSON.stringify(saved[name as keyof typeof saved]) !== JSON.stringify(value),
       );
       toast.success(isRedacted ? 'Saved, without the private details in it' : 'Saved');
       onDone();

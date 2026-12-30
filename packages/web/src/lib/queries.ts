@@ -107,7 +107,9 @@ export const useItems = (filter: { star?: boolean } = {}) =>
 export const useProjects = () =>
   useQuery({ queryKey: ['projects'], queryFn: ({ signal }) => getProjects(signal) });
 
-export const useStats = () => useQuery({ queryKey: ['stats'], queryFn: ({ signal }) => getStats(signal) });
+/** The year is the newest with work, unless one is asked for. The last year stays while another loads. */
+export const useStats = (year?: string) =>
+  useQuery({ queryKey: ['stats', year], queryFn: ({ signal }) => getStats(year, signal), placeholderData: keepPreviousData });
 
 /** While the next letters are looked up, the last results stay. `isPlaceholderData` tells which it is. */
 export const useSearch = (text: string) =>

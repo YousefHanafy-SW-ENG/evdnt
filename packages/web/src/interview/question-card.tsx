@@ -1,101 +1,151 @@
 import type { WorkItem } from '@evdnt/server/types';
-import { ArrowRight, Check, Eye } from 'lucide-react';
-import { useId } from 'react';
+import { ChevronRight } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { longDay } from '@/lib/dates';
 import { useEditItem } from '@/lib/queries';
+import { cn } from '@/lib/utils';
 
 /** A starred entry can be without a question, for example when the AI had not written one. */
 export const questionOf = (story: WorkItem) => story.interviewQuestion || `Tell me about this work: ${story.title}`;
 
+/** One minute, shown as 20 blocks of three seconds. */
+const SECONDS = 60;
+const BLOCKS = 20;
+
 interface QuestionCardProps {
   story: WorkItem;
-  /** From 1. */
-  position: number;
-  total: number;
-  isShown: boolean;
-  onToggle: () => void;
+  /** Whether there is another question to go to. */
+  hasNext: boolean;
   onNext: () => void;
 }
 
-export function QuestionCard({ story, position, total, isShown, onToggle, onNext }: QuestionCardProps) {
+/**
+ * One question, with a minute to answer it out loud. The story stays hidden until it is asked for,
+ * or until the minute is stopped or over. A new question starts again, because the card gets a new key.
+ */
+export function QuestionCard({ story, hasNext, onNext }: QuestionCardProps) {
   const edit = useEditItem();
   const id = useId();
+  const [left, setLeft] = useState(SECONDS);
+  const [isRunning, setIsRunning] = useState(false);
+  const [isShown, setIsShown] = useState(false);
+
+  useEffect(() => {
+    if (!isRunning) return;
+    const timer = setInterval(() => setLeft((seconds) => Math.max(0, seconds - 1)), 1000);
+    return () => clearInterval(timer);
+  }, [isRunning]);
+  useEffect(() => {
+    if (left === 0) setIsRunning(false);
+  }, [left]);
+
+  const start = () => {
+    setLeft(SECONDS);
+    setIsShown(false);
+    setIsRunning(true);
+  };
+  const show = () => {
+    setIsRunning(false);
+    setIsShown(true);
+  };
   const toggleUsed = () =>
     edit.mutate(
       { id: story.id, patch: { usedInInterview: !story.usedInInterview } },
       { onError: (error) => toast.error(`Not saved. ${error.message}`) },
     );
 
+  const isOver = left === 0;
+  const main = isShown
+    ? { label: 'Try again', run: start }
+    : isRunning
+      ? { label: 'Stop and check', run: show }
+      : isOver
+        ? { label: 'Check my story', run: show }
+        : { label: 'Start the minute', run: start };
+  const lit = Math.ceil(left / (SECONDS / BLOCKS));
+  const timeText = isRunning
+    ? `${left} seconds left`
+    : isOver
+      ? 'Time is up. Now check your story.'
+      : 'Say your answer out loud. You have a minute.';
+
   return (
-    <article className="flex min-h-130 flex-col rounded-2xl border bg-card px-9 pt-8 pb-9 shadow-panel phone:min-h-[470px] phone:px-5 phone:py-[22px]">
-      <div className="flex items-center justify-between gap-4">
-        <p className="text-sm whitespace-nowrap text-muted-foreground">
-          Question {position} of {total}
-        </p>
-        <span aria-hidden className="h-1.5 flex-[0_1_200px] rounded-[3px] bg-muted">
-          <span
-            className="block h-1.5 rounded-[3px] bg-primary transition-[width] duration-250"
-            style={{ width: `${(position / total) * 100}%` }}
-          />
-        </span>
+    <div className="flex min-h-full flex-col gap-7 phone:min-h-[470px]">
+      <div className="flex flex-1 flex-col justify-center gap-7">
+        {/* Read aloud when Next question changes it. */}
+        <h2
+          aria-live="polite"
+          className="text-[clamp(34px,4.4vw,56px)] leading-[1.05] font-semibold tracking-[-0.035em] text-balance break-words phone:text-[29px]"
+        >
+          {questionOf(story)}
+        </h2>
+        <div id={`${id}story`}>
+          {isShown ? (
+            <div className="animate-in-up">
+              <p className="mb-2 font-semibold break-words text-star">{story.title}</p>
+              <Story story={story} />
+              <p className="mt-3.5 text-sm text-muted-foreground">
+                {story.project.name}, {longDay(story.lastDate)}. {sentence(story.skills)}
+              </p>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-3.5">
+              <div
+                role="progressbar"
+                aria-label="Time left"
+                aria-valuemin={0}
+                aria-valuemax={SECONDS}
+                aria-valuenow={left}
+                aria-valuetext={`${left} seconds left`}
+                className="flex gap-1"
+              >
+                {Array.from({ length: BLOCKS }, (_, i) => (
+                  <span
+                    key={i}
+                    className={cn(
+                      'h-[22px] max-w-[22px] flex-1 rounded-md transition-colors duration-300',
+                      i < lit ? 'bg-primary' : 'bg-secondary',
+                    )}
+                  />
+                ))}
+              </div>
+              <p aria-live={isOver ? 'polite' : 'off'} className="text-[17px] text-muted-foreground">
+                {timeText}
+              </p>
+            </div>
+          )}
+        </div>
       </div>
-      {/* Read aloud when Next question changes it. */}
-      <h2
-        aria-live="polite"
-        className="mt-7 max-w-[20ch] text-[40px] leading-[1.12] font-semibold tracking-[-.025em] break-words phone:text-[29px]"
-      >
-        {questionOf(story)}
-      </h2>
-      <div id={`${id}story`} className="mt-[26px]">
-        {isShown ? (
-          <div className="animate-in-up">
-            <p className="mb-1.5 font-semibold break-words text-star">{story.title}</p>
-            <Story story={story} />
-            <p className="mt-3.5 text-sm text-muted-foreground">
-              {story.project.name}, {longDay(story.lastDate)}. {sentence(story.skills)}
-            </p>
-          </div>
-        ) : (
-          <p className="text-lg text-muted-foreground">Say your answer first. Aim for about a minute.</p>
+      <div className="flex flex-wrap items-center gap-2 phone:*:flex-[1_1_40%]">
+        <Button variant="default" onClick={main.run} className="min-h-12 px-5 phone:basis-full">
+          {main.label}
+        </Button>
+        {!isShown && (
+          <Button aria-expanded={false} aria-controls={`${id}story`} onClick={show} className="min-h-12">
+            Show story
+          </Button>
         )}
-      </div>
-      <div className="mt-auto flex flex-wrap gap-2 pt-8 phone:*:flex-[1_1_40%]">
-        <Button
-          variant="default"
-          aria-expanded={isShown}
-          aria-controls={`${id}story`}
-          onClick={onToggle}
-          className="phone:min-h-[50px] phone:basis-full"
-        >
-          <Eye aria-hidden />
-          {isShown ? 'Hide story' : 'Show story'}
+        <Button aria-pressed={story.usedInInterview} onClick={toggleUsed} className="min-h-12">
+          {story.usedInInterview ? 'Used in an interview' : 'Mark as used'}
         </Button>
-        <Button onClick={onNext} disabled={total < 2}>
+        <Button onClick={onNext} disabled={!hasNext} className="min-h-12 desktop:ml-auto">
           Next question
-          <ArrowRight aria-hidden />
-        </Button>
-        <Button
-          aria-pressed={story.usedInInterview}
-          onClick={toggleUsed}
-          className={story.usedInInterview ? 'text-primary' : ''}
-        >
-          <Check aria-hidden />
-          {story.usedInInterview ? 'Used in interview' : 'Mark as used'}
+          <ChevronRight aria-hidden />
         </Button>
       </div>
-    </article>
+    </div>
   );
 }
 
 function Story({ story }: { story: WorkItem }) {
   if (story.interviewStory) {
-    return <p className="max-w-[60ch] text-lg leading-[1.65] break-words whitespace-pre-line">{story.interviewStory}</p>;
+    return <p className="max-w-[58ch] text-[19px] leading-[1.6] break-words whitespace-pre-line">{story.interviewStory}</p>;
   }
   return (
-    <p className="max-w-[60ch] text-lg leading-[1.65]">
+    <p className="max-w-[58ch] text-[19px] leading-[1.6]">
       This entry has no interview story yet.{' '}
       <Link
         to={`/?month=${story.lastDate.slice(0, 7)}&item=${story.id}`}

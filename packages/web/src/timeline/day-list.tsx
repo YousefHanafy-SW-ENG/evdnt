@@ -36,15 +36,15 @@ export function DayList({ days, fromCommits, ...list }: DayListProps) {
     <div className="flex flex-col gap-6">
       {days.map((day) => (
         <section key={day.date}>
-          <h2 className="text-base font-semibold">{dayTitle(day.date)}</h2>
+          <h2 className="mb-1.5 text-[15px] font-semibold">{dayTitle(day.date)}</h2>
           <DaySummary day={day} />
           <ItemList items={day.items} {...list} />
         </section>
       ))}
       {fromCommits.length > 0 && (
         <section>
-          <h2 className="text-base font-semibold">Earlier in {monthTitle(month)}, from commits</h2>
-          <p className="mt-0.5 text-[15px] text-muted-foreground">
+          <h2 className="text-[15px] font-semibold">Earlier in {monthTitle(month)}, from commits</h2>
+          <p className="mb-1.5 text-sm text-muted-foreground">
             There are no sessions left from this time. evdnt wrote these from a whole month of commits, so they have no
             exact day.
           </p>
@@ -59,7 +59,7 @@ type ItemListProps = Omit<DayListProps, 'days' | 'fromCommits'> & { items: WorkI
 
 function ItemList({ items, month, url, selectedId, onOpenByKeyboard }: ItemListProps) {
   return (
-    <ul className="-mx-3 mt-2 flex flex-col gap-0.5">
+    <ul className="-mx-3 flex flex-col gap-px">
       {items.map((item) => (
         <li key={item.id}>
           <ItemRow
@@ -77,25 +77,19 @@ function ItemList({ items, month, url, selectedId, onOpenByKeyboard }: ItemListP
 
 export const rowId = (itemId: string) => `entry-${itemId}`;
 
+/** Only what still waits. The summary of the day is in the reports, not in this list. */
 function DaySummary({ day }: { day: Day }) {
-  const written = day.projects.filter((p) => p.summary);
   const unfinished = day.projects.filter((p) => p.unfinished);
   const isAddingOlder = useIsAddingOlder();
+  if (unfinished.length === 0) return null;
   return (
-    <div className="mt-0.5 text-[15px] text-muted-foreground">
-      {written.map(({ project, summary }) => (
-        <p key={project.id}>
-          {written.length > 1 && <span className="font-medium">{project.name}: </span>}
-          {summary}
-        </p>
-      ))}
+    <div className="mb-1.5 text-sm text-muted-foreground">
       {unfinished.map(({ project, unfinished: reason }) => (
         <p key={project.id}>
           {project.name} has no new text yet: {reason}
           {!isAddingOlder && ' The next evdnt tries again.'}
         </p>
       ))}
-      {day.items.length === 0 && written.length + unfinished.length === 0 && <p>No entries on this day.</p>}
     </div>
   );
 }
@@ -116,13 +110,11 @@ function ItemRow({ item, to, isSelected, onClick }: ItemRowProps) {
       preventScrollReset
       onClick={onClick}
       aria-current={isSelected ? 'true' : undefined}
-      className="flex min-h-15 scroll-my-24 items-center gap-3 rounded-xl px-3 py-2 transition-colors duration-100 hover:bg-accent desktop:aria-[current]:bg-accent"
+      className="flex min-h-11 scroll-my-24 items-center gap-[11px] rounded-[9px] px-3 py-2 transition-colors duration-100 hover:bg-secondary desktop:aria-[current]:bg-secondary"
     >
       <ProjectDot project={item.project} />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="font-medium break-words">{item.title}</span>
-        <span className="text-sm text-muted-foreground">{itemMeta(item)}</span>
-      </span>
+      <span className="min-w-0 flex-1 font-medium break-words">{item.title}</span>
+      <span className="sr-only">, {itemMeta(item)}</span>
       {item.star && <StarMark />}
     </Link>
   );
@@ -130,7 +122,7 @@ function ItemRow({ item, to, isSelected, onClick }: ItemRowProps) {
 
 function StarMark() {
   return (
-    <svg width="18" height="18" viewBox="0 0 20 20" role="img" aria-label="Star story" className="shrink-0 fill-star-fill">
+    <svg width="16" height="16" viewBox="0 0 20 20" role="img" aria-label="Star story" className="shrink-0 fill-star-fill">
       <path d="M10 1.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L10 14.9l-5.200 2.800 1-5.900L1.500 7.700l5.900-.8z" />
     </svg>
   );

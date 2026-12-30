@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { Project, StatsReply, WorkItem } from '@evdnt/server/types';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -61,7 +61,7 @@ async function answer(path: string, init?: RequestInit): Promise<Response> {
     projects = projects.map(change);
     return Response.json([...items, ...projects].find((row) => pathname.endsWith(`/${row.id}`)));
   }
-  if (pathname === '/api/status') return Response.json({ lastRunAt: null, unfinishedDays: 0, isAddingOlder: false, revision: '1' });
+  if (pathname === '/api/status') return Response.json({ lastRunAt: null, unfinishedDays: 0, isAddingOlder: false, revision: '1', tools: [] });
   if (pathname === '/api/stats') return Response.json(stats);
   if (pathname === '/api/items') return Response.json({ items: items.filter((i) => i.star || !searchParams.has('star')) });
   if (pathname === '/api/projects') {
@@ -77,6 +77,7 @@ async function answer(path: string, init?: RequestInit): Promise<Response> {
       reports: [],
     });
   }
+  if (pathname === '/api/reports') return Response.json(reportOf(searchParams.get('date')));
   if (pathname === '/api/days') return Response.json({ month: null, totals: { items: 0, activeDays: 0 }, strip: [], days: [], fromCommits: [], months: [], projects: [shop, api] });
   throw new Error(`No answer for ${path}`);
 }
@@ -101,6 +102,18 @@ beforeEach(() => {
     byProject: [{ project: shop, items: 2 }, { project: api, items: 1 }],
     byType: [{ name: 'Feature', items: 3 }],
     byTech: [],
+    years: ['2026'],
+    year: {
+      year: '2026',
+      items: 3,
+      months: Array.from({ length: 12 }, (_, i) => ({
+        month: `2026-${String(i + 1).padStart(2, '0')}`,
+        projects: i === 11 ? [shop.id, shop.id, api.id] : [],
+      })),
+      byProject: [{ project: shop, items: 2 }, { project: api, items: 1 }],
+      byType: [{ name: 'Feature', items: 3 }],
+      byTech: [{ name: 'TypeScript', items: 2 }],
+    },
   };
   patches = [];
   failure = undefined;
@@ -139,8 +152,8 @@ test('search says when nothing matches', async () => {
 
 test('turning a project off explains first, and the card stays to turn it on again', async () => {
   const { user } = open('/projects');
-  const card = within(await screen.findByRole('article', { name: 'shop' }));
-  await user.click(card.getByRole('switch'));
+  const card = within(await screen.findByRole('row', { name: /^shop/ }));
+  await user.click(card.getByRole('switch', { name: 'Include shop in your log' }));
   const question = within(screen.getByRole('alertdialog'));
   for (const text of [/2 entries are hidden/, /stops reading/, /Nothing is deleted/, /are not logged/]) question.getByText(text);
   await user.click(question.getByRole('button', { name: 'Keep it on' }));
@@ -168,14 +181,14 @@ test('a card shows all work, and its bars open the month on the Timeline', async
     { ...project(api), hidden: true },
   ];
   const { router, user } = open('/projects');
-  const card = within(await screen.findByRole('article', { name: 'shop' }));
+  const card = within(await screen.findByRole('row', { name: /^shop/ }));
   card.getByText('9 pieces of work');
-  card.getByText('December 2025 to December 2026');
+  screen.getByRole('columnheader', { name: 'January to December' });
   const bars = within(card.getByRole('list', { name: 'Pieces of work per month' }));
   // Twelve months, so December 2025 only counts in the total.
   expect(bars.getAllByRole('link').map((bar) => bar.getAttribute('aria-label'))).toEqual(['March: 3 entries', 'December: 2 entries']);
   // A project that is off has nothing to open.
-  const off = within(screen.getByRole('article', { name: 'api' }));
+  const off = within(screen.getByRole('row', { name: /^api/ }));
   expect(off.queryByRole('link')).toBeNull();
   await user.click(bars.getByRole('link', { name: 'March: 3 entries' }));
   expect(router.state.location.pathname + router.state.location.search).toBe('/?month=2026-03&project=p1');
@@ -189,7 +202,7 @@ test('a project gets another name and a client', async () => {
   await user.type(screen.getByLabelText('Name'), 'Book shop');
   await user.type(screen.getByLabelText('Client'), 'Acme');
   await user.click(screen.getByRole('button', { name: 'Save' }));
-  await screen.findByRole('article', { name: 'Book shop' });
+  await screen.findByRole('row', { name: /^Book shop/ });
   expect(patches).toEqual([{ name: 'Book shop', client: 'Acme' }]);
 });
 
@@ -204,13 +217,41 @@ test('the story is hidden first, for every question', async () => {
   expect(screen.queryByText('Story b')).toBeNull();
   expect(router.state.location.search).toBe('?question=b');
   await user.click(screen.getByRole('button', { name: 'Mark as used' }));
-  await screen.findByRole('img', { name: 'Used in an interview' });
-  await user.click(screen.getByRole('link', { name: 'Debugging' }));
+  await screen.findByText('Used', { exact: false, selector: 'span' });
+  await user.selectOptions(screen.getByLabelText('Skill'), 'Debugging');
   // Both spellings of the skill count, and after the last question comes the first.
-  screen.getByText('Question 1 of 2');
+  const list = () => screen.getAllByRole('link').filter((link) => link.getAttribute('href')?.includes('question=')).length;
+  await waitFor(() => expect(list()).toBe(2));
+  await screen.findByRole('heading', { name: 'Question a?' });
   await user.click(screen.getByRole('button', { name: 'Next question' }));
+  await screen.findByRole('heading', { name: 'Question b?' });
   await user.click(screen.getByRole('button', { name: 'Next question' }));
-  screen.getByText('Question 1 of 2');
+  await screen.findByRole('heading', { name: 'Question a?' });
+});
+
+test('the minute hides the story until it is stopped or over', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const { user } = open('/interview');
+    await screen.findByRole('heading', { name: 'Question a?' });
+    const time = () => screen.getByRole('progressbar', { name: 'Time left' }).getAttribute('aria-valuenow');
+    expect(time()).toBe('60');
+    await user.click(screen.getByRole('button', { name: 'Start the minute' }));
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(Number(time())).toBeLessThanOrEqual(57);
+    expect(screen.queryByText('Story a')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Stop and check' }));
+    screen.getByText('Story a');
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(screen.queryByText('Story a')).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    screen.getByText('Time is up. Now check your story.');
+    expect(screen.queryByText('Story a')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Check my story' }));
+    screen.getByText('Story a');
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test('without star stories, Interview prep says how to get one', async () => {
@@ -225,8 +266,8 @@ test('ticks and the text around them survive a filter and a refresh', async () =
   await user.click(await screen.findByRole('checkbox', { name: /Bullet a/ }));
   await user.click(screen.getByRole('checkbox', { name: /Bullet b/ }));
   await user.type(screen.getByLabelText('Role'), 'Developer');
-  await user.click(screen.getByRole('link', { name: 'api' }));
-  expect(screen.queryByRole('checkbox', { name: /Bullet a/ })).toBeNull();
+  await user.selectOptions(screen.getByLabelText('Project'), 'api');
+  await waitFor(() => expect(screen.queryByRole('checkbox', { name: /Bullet a/ })).toBeNull());
   const lines = () => within(screen.getByRole('region', { name: 'Preview' })).getAllByRole('listitem').map((l) => l.textContent);
   expect(lines()).toEqual(['Bullet a', 'Bullet b']);
   cleanup();
@@ -237,12 +278,34 @@ test('ticks and the text around them survive a filter and a refresh', async () =
   expect(screen.getByLabelText('Role')).toHaveProperty('value', 'Developer');
 });
 
-test('Stats has its numbers as text, and claims no weekday too early', async () => {
-  open('/stats');
-  await screen.findByText('3 pieces of work on 1 day since 2 December');
-  screen.getByText('Your busiest weekday shows up after two weeks of work');
-  screen.getByRole('row', { name: '2 December 3' });
-  screen.getByText((_, element) => element?.tagName === 'LI' && element.textContent === 'shop2 pieces of work');
+test('bullets can be found by a word in the bullet or its tech', async () => {
+  items = [
+    story('a', shop, [], { resumeBullet: 'Built a cart', tech: ['Flutter'] }),
+    story('b', api, [], { resumeBullet: 'Sped up search', tech: ['PostgreSQL'] }),
+  ];
+  const { user } = open('/bullets');
+  const find = await screen.findByLabelText('Find a bullet');
+  await user.type(find, 'flutter');
+  expect(screen.getAllByRole('checkbox').map((box) => box.closest('label')!.textContent)).toEqual([
+    expect.stringContaining('Built a cart'),
+  ]);
+  await user.clear(find);
+  await user.type(find, 'search');
+  expect(screen.getByRole('checkbox', { name: /Sped up search/ })).toBeTruthy();
+  await user.type(find, 'xyz');
+  screen.getByText('No bullet has that word.');
+});
+
+test('Your year has one block per piece of work, and its numbers as text', async () => {
+  const { router } = open('/stats');
+  await screen.findByRole('heading', { name: /^3 pieces of work (this year|in 2026)$/ });
+  expect(router.state.location.pathname).toBe('/year');
+  const blocks = screen.getByRole('img', { name: /^Pieces of work per month in 2026:/ });
+  expect(blocks.getAttribute('aria-label')).toMatch(/Nov 0, Dec 3$/);
+  screen.getByText('shop 2');
+  screen.getByText((_, element) => element?.tagName === 'LI' && element.textContent === 'TypeScript2 pieces of work');
+  // One year of work has no other year to go to.
+  expect(screen.queryByRole('link', { name: /Previous year/ })).toBeNull();
 });
 
 test.each(['/projects', '/interview', '/bullets', '/stats'])('%s has an error state that can try again', async (address) => {
@@ -252,4 +315,56 @@ test.each(['/projects', '/interview', '/bullets', '/stats'])('%s has an error st
   failure = undefined;
   await user.click(screen.getByRole('button', { name: 'Try again' }));
   await waitFor(() => expect(screen.queryByText('The disk is full.')).toBeNull());
+});
+
+/** Three months of reports, newest first. Only December has its text. */
+function reportOf(date: string | null) {
+  const months = ['2026-12-01', '2026-11-01', '2026-10-01'];
+  const index = Math.max(0, months.indexOf(date ?? ''));
+  const start = months[index]!;
+  const name = ['December', 'November', 'October'][index]!;
+  return {
+    period: 'month',
+    start,
+    name: `${name} ${new Date().getFullYear()}`,
+    range: `1 to 30 ${name}`,
+    isCurrent: index === 0,
+    previous: months[index + 1] ?? null,
+    after: months[index - 1] ?? null,
+    items: 3 - index,
+    projects: [{ project: shop, items: 3 - index }],
+    report:
+      index === 0
+        ? {
+            id: 'r1',
+            headline: 'A month of safer payments.',
+            highlights: [{ itemId: 'i1', project: shop, title: 'Cart fix', text: 'Totals are right.', date: '2026-12-02' }],
+            learned: 'Idempotency.',
+            next: 'Lead a review.',
+            edited: false,
+            markdown: '# A month',
+          }
+        : null,
+    isOutdated: false,
+    writing: { state: 'idle' },
+  };
+}
+
+test('Reports lists the earlier months beside the report, and each opens its own report', async () => {
+  open('/reports');
+  expect(await screen.findByRole('heading', { name: 'A month of safer payments.' })).toBeTruthy();
+  const list = await screen.findByRole('navigation', { name: 'Earlier reports' });
+  await waitFor(() =>
+    expect(within(list).getAllByRole('link').map((link) => link.textContent)).toEqual([
+      'December3 entries, so far',
+      'November2 entries',
+      'October1 entry',
+    ]),
+  );
+  expect(within(list).getByRole('link', { name: /December/ }).getAttribute('aria-current')).toBe('page');
+  expect(screen.getByText('1 to 30 December, still in progress')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Copy as Markdown' })).toBeTruthy();
+  expect(screen.getByRole('img', { name: '3 pieces of work: shop 3' })).toBeTruthy();
+  await userEvent.click(within(list).getByRole('link', { name: /November/ }));
+  expect(await screen.findByRole('button', { name: 'Generate report' })).toBeTruthy();
 });

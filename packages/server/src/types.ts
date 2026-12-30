@@ -80,8 +80,8 @@ export interface DaysReply {
   /** Null when there is no work at all. */
   month: string | null;
   totals: { items: number; activeDays: number };
-  /** The month strip: every active day, oldest first. */
-  strip: { date: string; items: number; stars: number }[];
+  /** The month strip: every active day, oldest first. `projects` has the project id of each entry. */
+  strip: { date: string; items: number; stars: number; projects: string[] }[];
   /** Newest first. Without the entries in `fromCommits`, and without days that have nothing else. */
   days: Day[];
   /** Entries written from the commits of a whole month, so they belong to no exact day. Newest first. */
@@ -90,6 +90,20 @@ export interface DaysReply {
   months: MonthCount[];
   /** For the project filter. */
   projects: ProjectRef[];
+  /** Numbers about the month, counted in code over every visible project. Null without a month. */
+  numbers: MonthNumbers | null;
+}
+
+export interface MonthNumbers {
+  /** The calendar month before, also when it had no work. */
+  lastMonth: { month: string; items: number; projects: { id: string; items: number }[] };
+  /**
+   * Days in a row with work, up to the last day with work in this month. A weekend without work
+   * does not end the row.
+   */
+  streak: number;
+  /** Tech that no entry had before this month. */
+  newTech: string[];
 }
 
 /** `GET /api/items?project=&tech=&skill=&star=&hidden=`, newest first. */
@@ -112,6 +126,8 @@ export interface ItemPatch {
   star?: boolean;
   usedInInterview?: boolean;
   hidden?: boolean;
+  /** Moves the entry to another project, on the same day. */
+  projectId?: string;
 }
 
 export interface Project extends ProjectRef {
@@ -219,6 +235,22 @@ export interface StatsReply {
   byType: { name: string; items: number }[];
   /** The ten most used. */
   byTech: { name: string; items: number }[];
+  /** Every year with work, newest first. */
+  years: string[];
+  /** One year, for Your year: the one asked for, or the newest with work. Null without work. */
+  year: YearStats | null;
+}
+
+/** `GET /api/stats?year=2026`: the work of one year, by the last day of each entry. */
+export interface YearStats {
+  year: string;
+  items: number;
+  /** All twelve months, oldest first. `projects` has the project id of each entry, grouped by project. */
+  months: { month: string; projects: string[] }[];
+  byProject: { project: ProjectRef; items: number }[];
+  byType: { name: string; items: number }[];
+  /** The ten most used. */
+  byTech: { name: string; items: number }[];
 }
 
 export type ScreenId = 'timeline' | 'projects' | 'interview' | 'bullets' | 'reports' | 'stats';
@@ -240,6 +272,17 @@ export interface StatusReply {
   isAddingOlder: boolean;
   /** Another text whenever a day or an entry was added or changed. */
   revision: string;
+  /** Every tool evdnt has sessions from, in a fixed order. */
+  tools: ToolStatus[];
+}
+
+/** For the menu: whether a tool's sessions are all written, or why some wait. */
+export interface ToolStatus {
+  tool: ItemTool;
+  /** How many project days of this tool wait for their text. */
+  waitingDays: number;
+  /** Why they wait, as the last run said it, such as a sign-in to do. Null when none wait. */
+  reason: string | null;
 }
 
 export type ErrorCode =

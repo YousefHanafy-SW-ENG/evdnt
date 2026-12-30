@@ -187,8 +187,7 @@ function addRoutes(api: FastifyInstance, db: Database, editor: Editor, writer: R
   });
 
   api.get('/stats', async (request): Promise<StatsReply> => {
-    schemas.noQuery.parse(request.query);
-    return log.getStats(db);
+    return log.getStats(db, schemas.statsQuery.parse(request.query).year);
   });
   api.get('/search', async (request): Promise<SearchReply> => {
     return log.search(db, schemas.searchQuery.parse(request.query).q);

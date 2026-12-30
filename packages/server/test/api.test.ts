@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { days, meta, projects, reports, workItems } from '@evdnt/core';
+import { days, meta, projects, reports, sessions, workItems } from '@evdnt/core';
 import { mockAi } from '../../core/test/daily-setup';
 import { createServer } from '../src/server';
 import { addCommit, addProject, createDatabase } from './setup';
@@ -53,9 +53,9 @@ test('the Timeline gets one month with its strip, days, filter and totals', asyn
   // 9 December stays: work was done, although its only entry is hidden.
   expect(body).toMatchObject({ month: '2026-12', totals: { items: 3, activeDays: 3 } });
   expect(body.strip).toEqual([
-    { date: '2026-12-02', items: 2, stars: 1 },
-    { date: '2026-12-08', items: 1, stars: 0 },
-    { date: '2026-12-09', items: 0, stars: 0 },
+    { date: '2026-12-02', items: 2, stars: 1, projects: [shop.id, shop.id] },
+    { date: '2026-12-08', items: 1, stars: 0, projects: [api.id] },
+    { date: '2026-12-09', items: 0, stars: 0, projects: [] },
   ]);
   expect(body.days.map((d: { date: string }) => d.date)).toEqual(['2026-12-09', '2026-12-08', '2026-12-02']);
   expect(body.days[1].projects).toEqual([
@@ -67,6 +67,8 @@ test('the Timeline gets one month with its strip, days, filter and totals', asyn
     { month: '2026-11', items: 0, activeDays: 1 },
   ]);
   expect(body.projects.map((p: { name: string }) => p.name)).toEqual(['shop', 'api']);
+  // November has a day but no entry; React is new, and Node.js was used in November already.
+  expect(body.numbers).toEqual({ lastMonth: { month: '2026-11', items: 0, projects: [] }, streak: 1, newTech: ['React'] });
 
   expect((await get(`/days?project=${api.id}`)).totals).toEqual({ items: 1, activeDays: 1 });
   expect((await get('/days?month=2026-11')).days).toHaveLength(1);
@@ -87,6 +89,52 @@ test('the Timeline lists the entries of every tool together, each with its tool'
   expect((await call('GET', '/days?tool=codex')).status).toBe(400);
 });
 
+test('the status lists each tool with sessions, and how many of its days wait and why', async () => {
+  const { db } = database;
+  const session = (externalId: string, source: 'claude_code' | 'codex') => ({
+    projectId: shop.id,
+    source,
+    externalId,
+    account: 'personal',
+    machine: 'laptop',
+    startedAt: new Date(),
+    endedAt: new Date(),
+    promptCount: 1,
+    extractText: '{}',
+  });
+  await db.insert(sessions).values([session('a', 'claude_code'), session('b', 'codex')]);
+  await db.insert(meta).values([
+    { key: `unfinished:2026-12-08:${api.id}:codex`, value: 'Codex CLI is not signed in. Run codex login.' },
+    { key: `unfinished:2026-12-09:${shop.id}:codex`, value: 'Codex CLI is not signed in. Run codex login.' },
+    { key: `unfinished:2026-12-20:${secret.id}:codex`, value: 'hidden project' },
+  ]);
+  expect((await get('/status')).tools).toEqual([
+    { tool: 'claude_code', waitingDays: 0, reason: null },
+    { tool: 'codex', waitingDays: 2, reason: 'Codex CLI is not signed in. Run codex login.' },
+  ]);
+});
+
+test('an entry moves to another project on the same day, and that project gets the day', async () => {
+  const id = shop.ids['Login']!;
+  expect((await call('PATCH', `/items/${id}`, { projectId: api.id })).status).toBe(200);
+  const item = (await get(`/items/${id}`));
+  expect(item).toMatchObject({ project: { id: api.id }, lastDate: '2026-12-02', editedFields: [] });
+  expect((await get('/days/2026-12-02')).projects.map((p: { project: { name: string } }) => p.project.name).sort()).toEqual(['api', 'shop']);
+  expect((await call('PATCH', `/items/${id}`, { projectId: '019b0000-0000-7000-8000-000000000000' })).status).toBe(404);
+});
+
+test('a free weekend does not end a row of work days, and a lost weekday does', async () => {
+  await addProject(database.db, 'blog', [
+    { title: 'Thursday', lastDate: '2026-12-03' },
+    { title: 'Friday', lastDate: '2026-12-04' },
+    { title: 'Monday', lastDate: '2026-12-07' },
+  ]);
+  // Wednesday 2 to Tuesday 8 December, over the weekend of 5 and 6 December.
+  expect((await get('/days?month=2026-12')).numbers.streak).toBe(5);
+  await database.db.update(workItems).set({ hidden: true }).where(eq(workItems.title, 'Thursday'));
+  expect((await get('/days?month=2026-12')).numbers.streak).toBe(3);
+});
+
 test('an empty log gives empty replies', async () => {
   const { db } = database;
   await db.delete(workItems);
@@ -97,8 +145,8 @@ test('an empty log gives empty replies', async () => {
   expect(await get('/items')).toEqual({ items: [] });
   expect(await get('/projects')).toEqual({ month: null, projects: [] });
   expect(await get('/reports')).toMatchObject({ period: 'month', items: 0, report: null, previous: null, after: null });
-  expect(await get('/stats')).toMatchObject({ totals: { items: 0, firstDate: null }, busiestWeekdays: [] });
-  expect(await get('/status')).toEqual({ lastRunAt: null, unfinishedDays: 0, isAddingOlder: false, revision: '0-0-0-0' });
+  expect(await get('/stats')).toMatchObject({ totals: { items: 0, firstDate: null }, busiestWeekdays: [], years: [], year: null });
+  expect(await get('/status')).toEqual({ lastRunAt: null, unfinishedDays: 0, isAddingOlder: false, revision: '0-0-0-0', tools: [] });
 });
 
 test('entries from commits are apart from the days', async () => {
@@ -187,7 +235,7 @@ test('secrets typed by hand are redacted', async () => {
 test('only editable fields with valid values are accepted', async () => {
   const url = `/items/${shop.ids.Login}`;
   const bad = [
-    {}, { id: 'x' }, { editedFields: [] }, { firstDate: '2026-01-01' }, { projectId: api.id }, { title: ' ' },
+    {}, { id: 'x' }, { editedFields: [] }, { firstDate: '2026-01-01' }, { projectId: 'shop' }, { title: ' ' },
     { title: 1 }, { type: 'Party' }, { tech: 'Vue' }, { star: 'yes' }, { title: 'ok', commits: 4 },
   ];
   for (const patch of bad) {
@@ -220,6 +268,20 @@ test('stats count every entry once per name', async () => {
   expect(body.byProject.map((p: { items: number }) => p.items)).toEqual([2, 1]);
   // Nine days are too few to speak of a busiest weekday.
   expect(body.busiestWeekdays).toEqual([]);
+});
+
+test('stats give one year by month, the newest by default, with a block per entry', async () => {
+  const { db } = database;
+  const old = await addProject(db, 'old', [{ title: 'Then', lastDate: '2025-03-04', type: 'Refactor' }]);
+  const body = await get('/stats');
+  expect(body.years).toEqual(['2026', '2025']);
+  expect(body.year).toMatchObject({ year: '2026', items: 3 });
+  expect(body.year.months).toHaveLength(12);
+  expect(body.year.months[11]).toEqual({ month: '2026-12', projects: [shop.id, shop.id, api.id] });
+  const before = (await get('/stats?year=2025')).year;
+  expect(before).toMatchObject({ year: '2025', items: 1, byType: [{ name: 'Refactor', items: 1 }] });
+  expect(before.months[2]).toEqual({ month: '2025-03', projects: [old.id] });
+  expect((await call('GET', '/stats?year=26')).status).toBe(400);
 });
 
 test('the busiest weekday needs two weeks of work, and can be shared', async () => {

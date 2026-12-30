@@ -1,14 +1,15 @@
 import type { ItemPatch, WorkItem } from '@evdnt/server/types';
-import { ArrowLeft, Check, Copy, Eye, EyeOff, Pencil, Star } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowLeft, Check, Eye, EyeOff, Pencil, Star } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import { ProjectDot } from '@/components/project-dot';
+import { SelectField } from '@/components/select-field';
 import { Button } from '@/components/ui/button';
 import { copyText } from '@/lib/clipboard';
-import { useEditItem } from '@/lib/queries';
+import { useEditItem, useProjects } from '@/lib/queries';
+import { cn } from '@/lib/utils';
 import { ItemForm } from './item-form';
-import { itemMeta } from './item-meta';
-import { PanelActions, PanelBody } from './panel-layout';
+import { writtenLine } from './item-meta';
+import { PanelBody } from './panel-layout';
 
 interface ItemPanelProps {
   item: WorkItem;
@@ -56,9 +57,13 @@ export function ItemPanel({ item, back, onStartEdit, onHidden }: ItemPanelProps)
     onHidden();
   };
 
+  const [isCopied, setIsCopied] = useState(false);
   const copyBullet = () => {
     copyText(item.resumeBullet).then(
-      () => toast.success('Bullet copied'),
+      () => {
+        setIsCopied(true);
+        toast.success('Bullet copied');
+      },
       () => toast.error('The browser did not allow copying.'),
     );
   };
@@ -76,19 +81,31 @@ export function ItemPanel({ item, back, onStartEdit, onHidden }: ItemPanelProps)
           {back.name}
         </Button>
       )}
-      <div className="flex items-center justify-between gap-3">
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          <ProjectDot project={item.project} />
-          {itemMeta(item)}
-        </p>
-        <Button
-          aria-pressed={item.star}
-          onClick={() => save({ star: !item.star })}
-          className={item.star ? 'text-star' : 'text-muted-foreground'}
-        >
-          <Star aria-hidden />
-          {item.star ? 'Star story' : 'Add star'}
-        </Button>
+      <div className="-mx-3 flex flex-wrap items-center justify-between gap-2">
+        <MoveProject item={item} onMove={(projectId) => save({ projectId }, () => toast.success('Entry moved'))} />
+        <div className="flex gap-0.5">
+          <IconButton
+            label="Star story"
+            isPressed={item.star}
+            onClick={() => save({ star: !item.star })}
+          >
+            <Star className={item.star ? 'fill-star-fill text-star-fill' : ''} aria-hidden />
+          </IconButton>
+          {item.hidden ? (
+            <IconButton label="Show again" onClick={() => save({ hidden: false }, () => toast.success('Entry is back'))}>
+              <Eye aria-hidden />
+            </IconButton>
+          ) : (
+            <IconButton label="Hide" onClick={hide}>
+              <EyeOff aria-hidden />
+            </IconButton>
+          )}
+          {!isEditing && (
+            <IconButton label="Edit" onClick={startEdit}>
+              <Pencil aria-hidden />
+            </IconButton>
+          )}
+        </div>
       </div>
     </>
   );
@@ -96,76 +113,113 @@ export function ItemPanel({ item, back, onStartEdit, onHidden }: ItemPanelProps)
   if (isEditing) return <ItemForm item={item} top={top} onDone={() => setIsEditing(false)} />;
 
   return (
-    <>
-      <PanelBody>
-        {top}
-        {item.hidden && (
-          <p className="mt-3 rounded-xl bg-muted px-[18px] py-3 text-[15px]">This entry is hidden from every list.</p>
-        )}
-        <h2 className="mt-3 mb-[22px] text-[26px] leading-[1.2] font-semibold tracking-[-.015em] break-words">
-          {item.title}
-        </h2>
+    <PanelBody>
+      <div className="flex flex-col gap-6">
+        <div>{top}</div>
+        {item.hidden && <Note>This entry is hidden from every list.</Note>}
+        <div>
+          <h2 className="text-[32px] leading-[1.12] font-semibold tracking-[-0.025em] text-balance break-words phone:text-[26px]">
+            {item.title}
+          </h2>
+          <p className="mt-2.5 text-sm text-muted-foreground">{writtenLine(item)}</p>
+        </div>
         {item.fromCommits && (
-          <p className="mb-[22px] rounded-xl bg-muted px-[18px] py-3 text-[15px]">
+          <Note>
             Written from your git commits, because there are no sessions left from this time. Commits do not show why you
             did it, so press Edit to add what you remember.
-          </p>
+          </Note>
+        )}
+        {item.resumeBullet && (
+          <section className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-xl bg-secondary py-4 pr-4 pl-5">
+            <div className="min-w-0 flex-[1_1_260px]">
+              <h3 className="mb-1 text-[13px] font-medium text-muted-foreground">Resume bullet</h3>
+              <p className="text-base font-medium break-words">{item.resumeBullet}</p>
+            </div>
+            <Button variant="default" onClick={copyBullet} className="min-w-[84px] rounded-[9px]">
+              {isCopied ? 'Copied' : 'Copy'}
+            </Button>
+          </section>
         )}
         <Part name="Problem" text={item.problem} />
         <Part name="What I did" text={item.whatIDid} />
         <Part name="Result" text={item.result} />
-        <Part name="Resume bullet" text={item.resumeBullet} />
-        {item.interviewQuestion && (
-          <div className="mt-1 mb-[22px] rounded-xl bg-muted px-[18px] py-4">
-            <h3 className="text-sm font-semibold text-star">Good answer for</h3>
-            <p className="mt-0.5 text-lg font-medium break-words">{item.interviewQuestion}</p>
-          </div>
+        {(item.interviewQuestion || item.interviewStory) && (
+          <section>
+            <h3 className="mb-1 text-[13px] font-medium text-star">Good answer for</h3>
+            {item.interviewQuestion && <p className="mb-1.5 text-lg font-medium break-words">{item.interviewQuestion}</p>}
+            {item.interviewStory && <Text>{item.interviewStory}</Text>}
+            <Button
+              variant="ghost"
+              aria-pressed={item.usedInInterview}
+              onClick={() => save({ usedInInterview: !item.usedInInterview })}
+              className={cn('mt-2 -ml-3 px-3', item.usedInInterview ? 'text-primary' : 'text-muted-foreground')}
+            >
+              <Check aria-hidden />
+              {item.usedInInterview ? 'Used in interview' : 'Mark as used'}
+            </Button>
+          </section>
         )}
-        <Part name="Interview story" text={item.interviewStory} />
-        <Part name="Tech" text={item.tech.join(', ')} />
         <Part name="Skills" text={item.skills.join(', ')} />
-        <div className="flex flex-wrap gap-2 phone:*:flex-1">
-          <Button
-            aria-pressed={item.usedInInterview}
-            onClick={() => save({ usedInInterview: !item.usedInInterview })}
-            className={item.usedInInterview ? 'text-primary' : ''}
-          >
-            <Check aria-hidden />
-            {item.usedInInterview ? 'Used in interview' : 'Mark as used'}
-          </Button>
-          {item.hidden ? (
-            <Button onClick={() => save({ hidden: false }, () => toast.success('Entry is back'))}>
-              <Eye aria-hidden />
-              Show again
-            </Button>
-          ) : (
-            <Button onClick={hide}>
-              <EyeOff aria-hidden />
-              Hide
-            </Button>
-          )}
-        </div>
-      </PanelBody>
-      <PanelActions>
-        <Button variant="default" onClick={copyBullet} disabled={!item.resumeBullet}>
-          <Copy aria-hidden />
-          Copy bullet
-        </Button>
-        <Button onClick={startEdit}>
-          <Pencil aria-hidden />
-          Edit
-        </Button>
-      </PanelActions>
-    </>
+      </div>
+    </PanelBody>
   );
 }
+
+/** The project of the entry, as a list to move it to another project. */
+function MoveProject({ item, onMove }: { item: WorkItem; onMove: (projectId: string) => void }) {
+  const { data } = useProjects();
+  const others = (data?.projects ?? []).filter((project) => project.id !== item.project.id && !project.hidden);
+  if (others.length === 0) return <span className="px-3 font-medium text-muted-foreground">{item.project.name}</span>;
+  return (
+    <SelectField
+      label="Project of this entry"
+      isQuiet
+      value={item.project.id}
+      onChange={onMove}
+      options={[item.project, ...others].map((project) => ({ value: project.id, name: project.name }))}
+    />
+  );
+}
+
+function IconButton({
+  label,
+  isPressed,
+  onClick,
+  children,
+}: {
+  label: string;
+  isPressed?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      aria-pressed={isPressed}
+      onClick={onClick}
+      className="grid size-10 place-items-center rounded-[9px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground [&_svg]:size-[18px] [&_svg]:stroke-[1.7]"
+    >
+      {children}
+    </button>
+  );
+}
+
+const Note = ({ children }: { children: ReactNode }) => (
+  <p className="rounded-xl bg-secondary px-[18px] py-3 text-[15px]">{children}</p>
+);
+
+const Text = ({ children }: { children: string }) => (
+  <p className="max-w-[62ch] text-base leading-[1.6] break-words whitespace-pre-line">{children}</p>
+);
 
 function Part({ name, text }: { name: string; text: string }) {
   if (!text) return null;
   return (
-    <section className="mb-[18px]">
-      <h3 className="mb-1 text-[15px] font-semibold text-muted-foreground">{name}</h3>
-      <p className="break-words whitespace-pre-line">{text}</p>
+    <section>
+      <h3 className="mb-1 text-[13px] font-medium text-muted-foreground">{name}</h3>
+      <Text>{text}</Text>
     </section>
   );
 }

@@ -5,6 +5,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
+import { Opening } from '@/components/opening';
 import { Toaster } from '@/components/ui/sonner';
 import { createQueryClient, watchWindowFocus } from '@/lib/queries';
 import { routes } from './routes';
@@ -20,6 +21,7 @@ createRoot(document.getElementById('root')!).render(
         <MotionConfig reducedMotion="user">
           <RouterProvider router={router} />
           <Toaster />
+          <Opening />
         </MotionConfig>
       </LazyMotion>
     </QueryClientProvider>

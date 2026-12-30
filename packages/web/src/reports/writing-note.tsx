@@ -47,7 +47,7 @@ export function WritingNote({ writing, isOutdated, isEdited, onRetry }: WritingN
 
 function Note({ children }: { children: ReactNode }) {
   return (
-    <div role="status" className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl bg-muted px-[18px] py-3.5">
+    <div role="status" className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl bg-secondary px-[18px] py-3.5">
       {children}
     </div>
   );

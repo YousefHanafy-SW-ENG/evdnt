@@ -97,8 +97,19 @@ export function ProjectCard({ project, shown, mostPerMonth, isLinked }: ProjectC
   );
 }
 
-/** Turning a project on is done at once. Turning it off first says what that means. */
-function OnOffSwitch({ project, describedBy }: { project: Project; describedBy: string }) {
+/**
+ * Turning a project on is done at once. Turning it off first says what that means. `isCompact` is
+ * for the table, where the column says what the switch is for.
+ */
+export function OnOffSwitch({
+  project,
+  describedBy,
+  isCompact,
+}: {
+  project: Project;
+  describedBy?: string;
+  isCompact?: boolean;
+}) {
   const [isAsking, setIsAsking] = useState(false);
   const edit = useEditProject();
   const { id, name, hidden, totals } = project;
@@ -119,17 +130,21 @@ function OnOffSwitch({ project, describedBy }: { project: Project; describedBy: 
         role="switch"
         aria-checked={!hidden}
         aria-describedby={describedBy}
+        aria-label={isCompact ? `Include ${name} in your log` : undefined}
         disabled={edit.isPending}
         onClick={() => (hidden ? setHidden(false) : setIsAsking(true))}
-        className="group -mx-2.5 mt-auto flex min-h-11 items-center gap-3 rounded-xl px-2.5 text-left hover:bg-accent"
+        className={cn(
+          'group flex min-h-11 items-center gap-3 text-left',
+          !isCompact && '-mx-2.5 mt-auto rounded-xl px-2.5 hover:bg-accent',
+        )}
       >
         <span
           aria-hidden
-          className="h-6 w-10 shrink-0 rounded-full bg-[var(--switch-off)] p-[3px] transition-colors group-aria-checked:bg-[var(--switch-on)]"
+          className="h-[26px] w-[42px] shrink-0 rounded-full bg-[var(--switch-off)] p-1 transition-colors group-aria-checked:bg-[var(--switch-on)]"
         >
           <span className="block size-[18px] rounded-full bg-white transition-transform group-aria-checked:translate-x-4" />
         </span>
-        {hidden ? 'Not included' : 'Included in your log'}
+        {!isCompact && (hidden ? 'Not included' : 'Included in your log')}
       </button>
       <AlertDialog open={isAsking} onOpenChange={setIsAsking}>
         <AlertDialogContent>

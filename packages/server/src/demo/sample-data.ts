@@ -7,6 +7,7 @@ import {
   meta,
   projects,
   reports,
+  sessions,
   workItems,
   type Database,
 } from '@evdnt/core';
@@ -425,6 +426,9 @@ function parseFromCommits(): SampleItem[] {
     });
 }
 
+/** The bookshop is written with Codex, the rest with Claude Code. */
+const toolOf = (project: string) => (project === 'b' ? 'codex' : 'claude_code');
+
 /** Fills an empty database. */
 export async function addSampleData(db: Database): Promise<void> {
   const items = [...parseFromCommits(), ...parseShort(), ...DETAILED.toReversed()].sort((a, b) => a.date.localeCompare(b.date));
@@ -452,6 +456,7 @@ export async function addSampleData(db: Database): Promise<void> {
         ...item,
         projectId,
         dayId: dayIds.get(key)!,
+        tool: item.fromCommits ? null : toolOf(project),
         firstDate: item.firstDate ?? date,
         lastDate: date,
       });
@@ -471,6 +476,25 @@ export async function addSampleData(db: Database): Promise<void> {
     }
 
     await tx.insert(meta).values({ key: metaKeys.lastRun('demo', 'demo'), value: LAST_RUN.toISOString() });
+
+    // Codex is signed out, so three of its days wait, as in the menu of docs/design/v2.
+    for (const tool of ['claude_code', 'codex'] as const) {
+      await tx.insert(sessions).values({
+        projectId: projectIds.get(tool === 'codex' ? 'b' : 'e')!,
+        source: tool,
+        externalId: `demo-${tool}`,
+        account: 'personal',
+        machine: 'demo',
+        startedAt: LAST_RUN,
+        endedAt: LAST_RUN,
+        promptCount: 1,
+        extractText: '{}',
+      });
+    }
+    for (const date of ['2026-12-23', '2026-12-24', '2026-12-25']) {
+      const reason = 'Codex CLI is not signed in. Run `codex login`, then run evdnt again.';
+      await tx.insert(meta).values({ key: metaKeys.unfinished(date, projectIds.get('b')!, 'codex'), value: reason });
+    }
   });
 
   const work = await loadPeriodWork(db, { period: 'month', start: '2026-12-01' });

@@ -3,9 +3,9 @@ import { cn } from '@/lib/utils';
 import { Button } from './ui/button';
 
 /** Says that there is nothing to show, and what to do about it. */
-export function EmptyState({ title, children }: { title: string; children?: ReactNode }) {
+export function EmptyState({ title, children, className }: { title: string; children?: ReactNode; className?: string }) {
   return (
-    <div className="rounded-2xl border bg-card p-7 shadow-panel">
+    <div className={cn('max-w-[62ch]', className)}>
       <h2 className="text-lg font-semibold">{title}</h2>
       <div className="mt-1 text-muted-foreground">{children}</div>
     </div>
@@ -14,7 +14,7 @@ export function EmptyState({ title, children }: { title: string; children?: Reac
 
 export function ErrorState({ title, error, onRetry }: { title: string; error: Error; onRetry?: () => void }) {
   return (
-    <div role="alert" className="rounded-2xl border bg-card p-7 shadow-panel">
+    <div role="alert" className="max-w-[62ch] desktop:p-7">
       <h2 className="text-lg font-semibold">{title}</h2>
       <p className="mt-1 text-muted-foreground">{error.message}</p>
       {onRetry && (

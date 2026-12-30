@@ -64,7 +64,7 @@ export function ReportForm({ report, period, onDone }: ReportFormProps) {
   const area = `${INPUT} field-sizing-content resize-y`;
   return (
     <form onSubmit={submit} className="flex flex-col gap-[18px]">
-      <h1 className="text-[26px] leading-[1.2] font-semibold tracking-[-.015em]">Edit report</h1>
+      <h2 className="text-[26px] leading-[1.2] font-semibold tracking-[-.015em]">Edit report</h2>
       <Field label="Headline" htmlFor={`${id}headline`}>
         <textarea
           id={`${id}headline`}
@@ -84,7 +84,7 @@ export function ReportForm({ report, period, onDone }: ReportFormProps) {
         )}
       </Field>
       {highlights.length > 0 && (
-        <fieldset className="flex flex-col gap-3 rounded-2xl border bg-card p-4">
+        <fieldset className="flex flex-col gap-3">
           <legend className="sr-only">Highlights</legend>
           <p className="text-sm text-muted-foreground">Highlights. Empty one to take it out of the report.</p>
           {highlights.map(({ itemId, title }) => (

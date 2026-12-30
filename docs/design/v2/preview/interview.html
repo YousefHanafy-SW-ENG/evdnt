@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>evdnt Interview prep</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&amp;display=swap">
+<style>
+body{margin:0}
+.ev{--g:#090a0b;--nv:#1f2225;--bg:#141618;--sel:#212427;--line:#272b2f;--tx:#eff0f1;--mu:#a0a6ac;--ac:#8ccbff;--on:#0b1620;--st:#ffc93c;--sf:#ffc93c;--p1:#8ccbff;--p2:#3fae8d;--p3:#f09ab0;--p0:#7d858d;color-scheme:dark}
+.ev.light{--g:#e9eaeb;--nv:#ffffff;--bg:#ffffff;--sel:#eff0f1;--line:#e3e5e7;--tx:#16181a;--mu:#5a6067;--ac:#1a68ae;--on:#ffffff;--st:#8a5c00;--sf:#f2b200;--p1:#1f78c1;--p2:#0c6f5a;--p3:#c65680;--p0:#878f97;color-scheme:light}
+.ev a{color:var(--mu)}.ev a:hover{color:var(--tx)}
+.ev button,.ev select,.ev input{font:inherit;color:inherit}.ev button,.ev select{cursor:pointer}
+.ev button:hover,.ev select:hover{filter:brightness(1.1)}.ev.light button:hover{filter:brightness(.96)}
+.ev :focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.ev option{background:var(--bg);color:var(--tx)}
+</style>
+<script src="runtime.js"></script>
+<script>
+const QS = [{"q": "Tell me about a messy problem you simplified.", "title": "Session capture for Claude Code", "story": "The raw session files were mostly noise, so summaries came out vague. I looked at real sessions, kept the prompts, replies and commits, and dropped the rest. A whole day now fits in one request, and the summaries read like something I would write myself.", "skill": "Problem solving", "used": false, "project": "evdnt"}, {"q": "Describe a system you designed from scratch.", "title": "Live driver location over WebSocket", "story": "Customers were refreshing the map to see their driver move. I chose one socket per trip instead of polling, and made it recover on its own when the phone loses signal.", "skill": "Architecture", "used": false, "project": "fleet-api"}, {"q": "What was the hardest bug you fixed recently?", "title": "Duplicate orders on double tap", "story": "A few buyers were charged twice and nobody could reproduce it. I found that a slow network let the second tap through, and fixed it on the server so no app version could cause it again.", "skill": "Debugging", "used": false, "project": "bookshop"}, {"q": "Tell me about a time you owned something in production.", "title": "Payment webhook retries", "story": "Orders stayed unpaid when the payment provider sent its message late. I made the handler safe to run twice, replayed the missed ones, and told the client before they noticed.", "skill": "Debugging", "used": true, "project": "bookshop"}, {"q": "How do you approach slow software?", "title": "Faster trip list", "story": "The trip list felt stuck on older phones. I measured first, saw that it loaded every trip at once, and moved it to pages with the newest first.", "skill": "Performance", "used": false, "project": "fleet-api"}];
+class Component extends DCLogic {
+constructor(props) { super(props); this.state = { light: !!props.light, i: 0, left: 60, running: false, shown: false, skill: 'all', list: QS }; }
+componentWillUnmount() { clearInterval(this.timer); }
+start() { clearInterval(this.timer); this.setState({ running: true, left: 60, shown: false }); this.timer = setInterval(() => { const left = this.state.left - 1; if (left <= 0) { clearInterval(this.timer); this.setState({ left: 0, running: false }); } else this.setState({ left }); }, 1000); }
+go(i) { clearInterval(this.timer); this.setState({ i, left: 60, running: false, shown: false }); }
+renderVals() {
+const s = this.state;
+const base = { theme: s.light ? 'ev light' : 'ev', light: s.light, dark: !s.light, pre: s.light ? 'Light' : '', toggleTheme: () => this.setState({ light: !s.light }) };
+const list = s.list.map((q, i) => ({ ...q, n: i })).filter((q) => s.skill === 'all' || q.skill === s.skill);
+const q = list.find((x) => x.n === s.i) || list[0];
+const pos = list.indexOf(q);
+const on = Math.ceil(s.left / 3);
+return { ...base, q, skill: s.skill, setSkill: (e) => { this.go(0); this.setState({ skill: e.target.value }); },
+list: list.map((x) => ({ ...x, isOpen: x === q, bg: x === q ? 'var(--sel)' : 'transparent', pick: () => this.go(x.n) })),
+hidden: !s.shown, shown: s.shown, ticks: Array.from({ length: 20 }, (_, i) => ({ bg: i < on ? 'var(--ac)' : 'var(--sel)' })),
+timeText: s.running ? s.left + ' seconds left' : s.left === 0 ? 'Time is up. Now check your story.' : 'Say your answer out loud. You have a minute.',
+mainLabel: s.shown ? 'Try again' : s.running ? 'Stop and check' : s.left === 0 ? 'Check my story' : 'Start the minute',
+mainAction: () => { if (s.running || (!s.shown && s.left === 0)) { clearInterval(this.timer); this.setState({ shown: true, running: false }); } else this.start(); },
+show: () => { clearInterval(this.timer); this.setState({ shown: true, running: false }); },
+usedLabel: q.used ? 'Used in an interview' : 'Mark as used', markUsed: () => this.setState({ list: s.list.map((x, i) => (i === q.n ? { ...x, used: !x.used } : x)) }),
+next: () => this.go(list[(pos + 1) % list.length].n) };
+}
+}
+</script>
+</head>
+<body>
+<template id="design">
+<div class="{{ theme }}" style="min-height: 940px; box-sizing: border-box; display: flex; flex-wrap: wrap; background: var(--g); color: var(--tx); font-family: Geist, system-ui, sans-serif; font-size: 15px; line-height: 1.5">
+<aside style="flex: 1 1 212px; box-sizing: border-box; padding: 16px 12px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; align-items: center; justify-content: space-between; padding-left: 8px">
+<div style="display: flex; align-items: center; gap: 9px; font-size: 18px; font-weight: 650"><sc-if value="{{ dark }}" hint-placeholder-val="{{ true }}"><img src="logo-dark.svg" alt="" style="width: 21px; height: 31px"></sc-if><sc-if value="{{ light }}" hint-placeholder-val="{{ false }}"><img src="logo-light.svg" alt="" style="width: 21px; height: 31px"></sc-if>evdnt</div>
+<div style="display: flex"><button type="button" aria-label="Search" title="Search, ⌘K" style="width: 40px; height: 40px; border: 0; border-radius: 9px; background: transparent; color: var(--mu); display: grid; place-items: center"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg></button><button type="button" onClick="{{ toggleTheme }}" aria-label="Switch between light and dark" style="width: 40px; height: 40px; border: 0; border-radius: 9px; background: transparent; color: var(--mu); display: grid; place-items: center"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><circle cx="12" cy="12" r="8"></circle><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"></path></svg></button></div>
+</div>
+<nav aria-label="Main" style="display: flex; flex-direction: column; gap: 2px">
+<a href="{{ pre }}Main.dc.html" style="min-height: 40px; display: flex; align-items: center; gap: 11px; padding: 0 10px; border-radius: 9px; font-weight: 500; text-decoration: none; color: var(--mu)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"></path></svg>Timeline</a>
+<a href="{{ pre }}Projects.dc.html" style="min-height: 40px; display: flex; align-items: center; gap: 11px; padding: 0 10px; border-radius: 9px; font-weight: 500; text-decoration: none; color: var(--mu)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="M3 6h6l2 3h10v11H3z"></path></svg>Projects</a>
+<a href="{{ pre }}Year.dc.html" style="min-height: 40px; display: flex; align-items: center; gap: 11px; padding: 0 10px; border-radius: 9px; font-weight: 500; text-decoration: none; color: var(--mu)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="M5 20V10M12 20V4M19 20v-7"></path></svg>Your year</a>
+<span style="padding: 18px 10px 4px; font-size: 13px; color: var(--mu)">Put it to work</span>
+<a href="{{ pre }}Interview.dc.html" aria-current="page" style="min-height: 40px; display: flex; align-items: center; gap: 11px; padding: 0 10px; border-radius: 9px; font-weight: 500; text-decoration: none; background: var(--nv); color: var(--tx)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg>Interview prep</a>
+<a href="{{ pre }}Bullets.dc.html" style="min-height: 40px; display: flex; align-items: center; gap: 11px; padding: 0 10px; border-radius: 9px; font-weight: 500; text-decoration: none; color: var(--mu)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="M6 3h8l4 4v14H6zM9 12h6M9 16h6"></path></svg>Resume bullets</a>
+<a href="{{ pre }}Reports.dc.html" style="min-height: 40px; display: flex; align-items: center; gap: 11px; padding: 0 10px; border-radius: 9px; font-weight: 500; text-decoration: none; color: var(--mu)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="M12 6v14M12 6C10 4 7 4 3 4v14c4 0 7 0 9 2 2-2 5-2 9-2V4c-4 0-7 0-9 2z"></path></svg>Reports</a>
+</nav>
+<section aria-label="Last run" style="margin-top: auto; padding: 0 10px 6px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--mu)">
+<span style="display: flex; align-items: center; gap: 8px"><span aria-hidden="true" style="flex: none; width: 7px; height: 7px; border-radius: 3px; background: var(--p2)"></span>Claude Code is up to date</span>
+<span style="display: flex; align-items: center; gap: 8px; color: var(--st)"><span aria-hidden="true" style="flex: none; width: 7px; height: 7px; border-radius: 3px; background: var(--sf)"></span>Codex is signed out</span>
+<span>3 sessions are waiting. Run <span style="color: var(--tx)">codex login</span></span>
+<span>Last run today, 18:42</span>
+</section>
+</aside>
+<main id="main" style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; margin: 8px 8px 8px 0; border-radius: 14px; background: var(--bg); display: flex; flex-direction: column; overflow: clip">
+<header style="min-height: 64px; box-sizing: border-box; padding: 12px 16px 12px 28px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px">
+<h1 style="margin: 0; font-size: 20px; line-height: 1.2; font-weight: 600; letter-spacing: -0.015em">Interview prep</h1>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px"><label><span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%)">Skill</span><select value="{{ skill }}" onChange="{{ setSkill }}" style="min-height: 40px; padding: 0 8px 0 12px; border: 0; border-radius: 9px; background: var(--sel); font-weight: 500"><option value="all">All skills</option><option>Problem solving</option><option>Architecture</option><option>Debugging</option><option>Performance</option></select></label></div>
+</header>
+<div style="flex: 1; display: flex; flex-wrap: wrap; align-items: stretch">
+<div style="flex: 1 1 320px; min-width: 0; box-sizing: border-box; padding: 4px 16px 32px; display: flex; flex-direction: column; gap: 2px">
+<sc-for list="{{ list }}" as="it" hint-placeholder-count="5">
+<button type="button" onClick="{{ it.pick }}" aria-pressed="{{ it.isOpen }}" style="padding: 12px; display: flex; align-items: center; gap: 12px; border: 0; border-radius: 10px; background: {{ it.bg }}; text-align: left"><span style="flex: 1; min-width: 0"><span style="display: block; font-weight: 500">{{ it.q }}</span><span style="display: block; font-size: 14px; color: var(--mu)">{{ it.title }}</span></span><sc-if value="{{ it.used }}" hint-placeholder-val="{{ false }}"><span style="flex: none; font-size: 13px; color: var(--mu)">Used</span></sc-if></button>
+</sc-for>
+</div>
+<article style="flex: 2 1 520px; min-width: 0; box-sizing: border-box; border-left: 1px solid var(--line); padding: 24px 56px 40px; display: flex; flex-direction: column; gap: 28px">
+<div style="flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 28px">
+<h2 aria-live="polite" style="margin: 0; font-size: clamp(34px, 4.4vw, 56px); line-height: 1.05; font-weight: 600; letter-spacing: -0.035em; text-wrap: balance">{{ q.q }}</h2>
+<sc-if value="{{ hidden }}" hint-placeholder-val="{{ true }}"><div style="display: flex; flex-direction: column; gap: 14px"><div aria-hidden="true" style="display: flex; gap: 4px"><sc-for list="{{ ticks }}" as="t" hint-placeholder-count="20"><span style="flex: 1; max-width: 22px; height: 22px; border-radius: 6px; background: {{ t.bg }}"></span></sc-for></div><p style="margin: 0; font-size: 17px; color: var(--mu)">{{ timeText }}</p></div></sc-if>
+<sc-if value="{{ shown }}" hint-placeholder-val="{{ false }}"><div><p style="margin: 0 0 8px; font-weight: 600; color: var(--st)">{{ q.title }}</p><p style="margin: 0; font-size: 19px; line-height: 1.6; max-width: 58ch">{{ q.story }}</p></div></sc-if>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px"><button type="button" onClick="{{ mainAction }}" style="min-height: 40px; padding: 0 14px; border: 0; border-radius: 9px; background: var(--ac); font-weight: 500; display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; color: var(--on); min-height: 48px; padding: 0 20px">{{ mainLabel }}</button><sc-if value="{{ hidden }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ show }}" style="min-height: 40px; padding: 0 14px; border: 0; border-radius: 9px; background: var(--sel); font-weight: 500; display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; min-height: 48px">Show story</button></sc-if><button type="button" onClick="{{ markUsed }}" style="min-height: 40px; padding: 0 14px; border: 0; border-radius: 9px; background: var(--sel); font-weight: 500; display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; min-height: 48px">{{ usedLabel }}</button><button type="button" onClick="{{ next }}" style="min-height: 40px; padding: 0 14px; border: 0; border-radius: 9px; background: var(--sel); font-weight: 500; display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; min-height: 48px; margin-left: auto">Next question<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="M9 5l7 7-7 7"></path></svg></button></div>
+</article>
+</div>
+</main>
+</div>
+</template>
+<div id="app"></div>
+</body>
+</html>

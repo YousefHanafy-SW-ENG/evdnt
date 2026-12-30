@@ -10,10 +10,13 @@ import {
   periodName,
   periodStart,
   projects,
+  readDayKey,
   REPORT_PERIODS,
   reportMarkdown,
   reportRange,
   reports,
+  sessions,
+  TOOL_ORDER,
   visibleHighlights,
   workItems,
   type Database,
@@ -26,6 +29,7 @@ import type {
   Day,
   DaysReply,
   ItemsReply,
+  MonthNumbers,
   MonthCount,
   Project,
   ProjectRef,
@@ -35,6 +39,8 @@ import type {
   SearchReply,
   StatsReply,
   StatusReply,
+  YearStats,
+  ToolStatus,
   WorkItem,
 } from './types';
 
@@ -56,7 +62,24 @@ export async function getStatus(db: Database): Promise<StatusReply> {
     unfinishedDays: [...unfinished.values()].filter(({ projectId }) => visible.has(projectId)).length,
     isAddingOlder: await isAddingOlderWork(db),
     revision: [dayRows!.days, unfinished.size, saved!.items, saved!.at?.getTime() ?? 0].join('-'),
+    tools: await loadToolStatus(db, visible),
   };
+}
+
+async function loadToolStatus(db: Database, visible: Map<string, unknown>): Promise<ToolStatus[]> {
+  const found = new Set((await db.selectDistinct({ source: sessions.source }).from(sessions)).map((row) => row.source));
+  const waiting = new Map<string, { days: number; reason: string }>();
+  for (const [key, reason] of await listMeta(db, 'unfinished:')) {
+    const { projectId, part } = readDayKey(key);
+    if (!part || !visible.has(projectId)) continue;
+    const seen = waiting.get(part);
+    waiting.set(part, { days: (seen?.days ?? 0) + 1, reason });
+  }
+  return TOOL_ORDER.filter((tool) => found.has(tool) || waiting.has(tool)).map((tool) => ({
+    tool,
+    waitingDays: waiting.get(tool)?.days ?? 0,
+    reason: waiting.get(tool)?.reason ?? null,
+  }));
 }
 
 export async function getDays(
@@ -69,7 +92,7 @@ export async function getDays(
   const shown = month ?? months[0]?.month ?? null;
   const strip = [...activity]
     .filter(([date]) => monthOf(date) === shown)
-    .map(([date, { items, stars }]) => ({ date, items, stars }))
+    .map(([date, { items, stars, projects }]) => ({ date, items, stars, projects: [...projects].sort() }))
     .sort((a, b) => a.date.localeCompare(b.date));
   const list = shown ? await loadDays(db, `${shown}-01`, `${shown}-31`, project) : [];
   const commitDays = await loadCommitDays(db);
@@ -89,7 +112,52 @@ export async function getDays(
     fromCommits: list.flatMap((day) => day.items.filter((item) => item.fromCommits)),
     months,
     projects: [...visible.values()],
+    numbers: shown ? await countNumbers(db, shown, project ? countDays(await loadWork(db)) : activity) : null,
   };
+}
+
+async function countNumbers(db: Database, month: string, activity: Activity): Promise<MonthNumbers> {
+  const [year, number] = month.split('-').map(Number) as [number, number];
+  const before = `${number === 1 ? year - 1 : year}-${String(number === 1 ? 12 : number - 1).padStart(2, '0')}`;
+  const counts = new Map<string, number>();
+  for (const [date, { projects: ids }] of activity) {
+    if (monthOf(date) === before) for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  const lastMonth = {
+    month: before,
+    items: sum([...counts.values()]),
+    projects: [...counts].map(([id, items]) => ({ id, items })),
+  };
+  return { lastMonth, streak: countStreak(activity, month), newTech: await findNewTech(db, month) };
+}
+
+/** Walks back from the last day with work in `month`. Saturdays and Sundays without work are skipped. */
+function countStreak(activity: Activity, month: string): number {
+  const worked = new Set([...activity].filter(([, day]) => day.items > 0).map(([date]) => date));
+  const last = [...worked].filter((date) => monthOf(date) === month).sort().at(-1);
+  if (!last) return 0;
+  let streak = 0;
+  for (let day = new Date(`${last}T12:00:00`); ; day.setDate(day.getDate() - 1)) {
+    if (worked.has(localDate(day))) streak++;
+    else if (day.getDay() !== 0 && day.getDay() !== 6) return streak;
+  }
+}
+
+async function findNewTech(db: Database, month: string): Promise<string[]> {
+  const rows = await db
+    .select({ tech: workItems.tech, date: workItems.firstDate })
+    .from(workItems)
+    .innerJoin(projects, eq(projects.id, workItems.projectId))
+    .where(and(eq(projects.hidden, false), eq(workItems.hidden, false)));
+  const first = new Map<string, { name: string; date: string }>();
+  for (const { tech, date } of rows) {
+    for (const name of tech) {
+      const key = name.toLowerCase();
+      const seen = first.get(key);
+      if (!seen || date < seen.date) first.set(key, { name, date });
+    }
+  }
+  return [...first.values()].filter(({ date }) => monthOf(date) === month).map(({ name }) => name).sort();
 }
 
 export async function getDay(db: Database, date: string): Promise<Day> {
@@ -212,14 +280,15 @@ export async function findReportTarget(db: Database, id: string): Promise<Report
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MIN_DAYS_FOR_HABITS = 14;
 
-export async function getStats(db: Database): Promise<StatsReply> {
+export async function getStats(db: Database, year?: string): Promise<StatsReply> {
   const { visible } = await loadProjects(db);
   const activity = [...countDays(await loadWork(db))].sort(([a], [b]) => a.localeCompare(b));
   const rows = await db
-    .select({ projectId: workItems.projectId, type: workItems.type, tech: workItems.tech })
+    .select({ projectId: workItems.projectId, type: workItems.type, tech: workItems.tech, date: workItems.lastDate })
     .from(workItems)
     .innerJoin(projects, eq(projects.id, workItems.projectId))
     .where(isListed);
+  const years = [...new Set(rows.map((r) => r.date.slice(0, 4)))].sort().reverse();
 
   const weekdays = Array<number>(7).fill(0);
   for (const [date, { items }] of activity) weekdays[dayWindow(date).start.getDay()]! += items;
@@ -243,6 +312,32 @@ export async function getStats(db: Database): Promise<StatsReply> {
     byProject: countProjects(rows, visible),
     byType: countNames(rows.map((r) => [r.type])),
     byTech: countNames(rows.map((r) => r.tech)).slice(0, 10),
+    years,
+    year: countYear(rows, year ?? years[0], visible),
+  };
+}
+
+function countYear(
+  all: { projectId: string; type: string; tech: string[]; date: string }[],
+  year: string | undefined,
+  visible: Map<string, ProjectRef>,
+): YearStats | null {
+  if (!year) return null;
+  const rows = all.filter((r) => r.date.startsWith(year));
+  const byProject = countProjects(rows, visible);
+  const order = new Map(byProject.map(({ project }, i) => [project.id, i]));
+  const months = Array.from({ length: 12 }, (_, i) => {
+    const month = `${year}-${String(i + 1).padStart(2, '0')}`;
+    const ids = rows.filter((r) => monthOf(r.date) === month).map((r) => r.projectId);
+    return { month, projects: ids.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0)) };
+  });
+  return {
+    year,
+    items: rows.length,
+    months,
+    byProject,
+    byType: countNames(rows.map((r) => [r.type])),
+    byTech: countNames(rows.map((r) => r.tech)).slice(0, 10),
   };
 }
 
@@ -252,7 +347,7 @@ const SCREENS: { id: ScreenId; title: string }[] = [
   { id: 'interview', title: 'Interview prep' },
   { id: 'bullets', title: 'Resume bullets' },
   { id: 'reports', title: 'Reports' },
-  { id: 'stats', title: 'Stats' },
+  { id: 'stats', title: 'Your year' },
 ];
 const MAX_RESULTS = 20;
 const MAX_WORDS = 10;
@@ -365,17 +460,17 @@ async function loadWork(db: Database, hiddenProjects = false): Promise<Work> {
   return { days: dayRows, items };
 }
 
-type Activity = Map<string, { items: number; stars: number }>;
+type Activity = Map<string, { items: number; stars: number; projects: string[] }>;
 
 /** Every day with work and its number of entries. An entry counts on its last day. */
 function countDays(work: Work, projectId?: string): Activity {
   const isWanted = (row: { projectId: string }) => !projectId || row.projectId === projectId;
   const activity: Activity = new Map(
-    work.days.filter(isWanted).map(({ date }) => [date, { items: 0, stars: 0 }]),
+    work.days.filter(isWanted).map(({ date }) => [date, { items: 0, stars: 0, projects: [] }]),
   );
-  for (const { date, star } of work.items.filter(isWanted)) {
-    const day = activity.get(date) ?? { items: 0, stars: 0 };
-    activity.set(date, { items: day.items + 1, stars: day.stars + (star ? 1 : 0) });
+  for (const { date, star, projectId: project } of work.items.filter(isWanted)) {
+    const day = activity.get(date) ?? { items: 0, stars: 0, projects: [] };
+    activity.set(date, { items: day.items + 1, stars: day.stars + (star ? 1 : 0), projects: [...day.projects, project] });
   }
   return activity;
 }

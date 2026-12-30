@@ -33,7 +33,7 @@ const SCREENS: { id: ScreenId; title: string; to: string }[] = [
   { id: 'interview', title: 'Interview prep', to: '/interview' },
   { id: 'bullets', title: 'Resume bullets', to: '/bullets' },
   { id: 'reports', title: 'Reports', to: '/reports' },
-  { id: 'stats', title: 'Stats', to: '/stats' },
+  { id: 'stats', title: 'Your year', to: '/year' },
 ];
 
 /** Where each result leads. Without a search yet, all screens. */
