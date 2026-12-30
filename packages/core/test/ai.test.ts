@@ -600,7 +600,7 @@ describe('resolveAiProvider', () => {
     expect((await resolveAiProvider(undefined, { ignoreConfigError: true })).name).toBe('Claude Code');
   });
 
-  test('auto-detects the first ready CLI in priority order', async () => {
+  test('picks the first installed CLI in table order', async () => {
     writeFileSync(join(home, 'agy'), '#!/bin/sh\necho "Signed in"\nexit 0\n', { mode: 0o755 });
     expect((await resolveAiProvider()).name).toBe('Antigravity');
 
@@ -608,6 +608,16 @@ describe('resolveAiProvider', () => {
     expect((await resolveAiProvider()).name).toBe('Codex CLI');
 
     writeFileSync(join(home, 'claude'), '#!/bin/sh\necho \'{"loggedIn": true}\'\nexit 0\n', { mode: 0o755 });
+    expect((await resolveAiProvider()).name).toBe('Claude Code');
+  });
+
+  test('keeps an installed Claude Code that is not signed in, instead of moving to another tool', async () => {
+    writeFileSync(join(home, 'codex'), '#!/bin/sh\necho "Logged in using ChatGPT"\nexit 0\n', { mode: 0o755 });
+    writeFileSync(join(home, 'claude'), '#!/bin/sh\necho \'{"loggedIn": false}\'\nexit 1\n', { mode: 0o755 });
+    expect((await resolveAiProvider()).name).toBe('Claude Code');
+  });
+
+  test('without any AI CLI it falls back to Claude Code, which then saves stats only', async () => {
     expect((await resolveAiProvider()).name).toBe('Claude Code');
   });
 });

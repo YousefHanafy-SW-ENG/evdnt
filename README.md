@@ -33,7 +33,7 @@ evdnt saves the useful part while it still exists.
 
 ## Quick start
 
-You need [Node.js](https://nodejs.org) 22.12 or newer, [pnpm](https://pnpm.io/installation) and [Claude Code](https://claude.com/claude-code), signed in.
+You need [Node.js](https://nodejs.org) 22.15 or newer, [pnpm](https://pnpm.io/installation) and [Claude Code](https://claude.com/claude-code), signed in. Codex CLI and Antigravity work too, as experimental.
 
 ```sh
 git clone https://github.com/YousefHanafy-SW-ENG/evdnt.git
@@ -121,7 +121,8 @@ Claude Code sessions + your git commits
 
 ## Good to know
 
-- **Only Claude Code is supported today.** Codex CLI, Gemini CLI and Cursor are planned.
+- **Claude Code is supported.** Codex CLI and Antigravity are experimental, for reading sessions and for writing summaries; evdnt says so when it uses them. Please [report problems](../../issues). Gemini CLI and Cursor are planned.
+- **Which AI writes the summaries.** The first one installed, in this order: Claude Code, Codex CLI, Antigravity. Set `ai` in `~/.evdnt/config.json`, or `EVDNT_AI`, to `claude_code`, `codex` or `antigravity` to choose.
 - **Built and tested on macOS.** Linux and Windows have not been tested yet. If you try one, please [open an issue](../../issues).
 - **Read what it writes.** The AI is told never to invent results, but you are the one in the interview.
 

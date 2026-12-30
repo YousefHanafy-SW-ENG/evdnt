@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { openDatabase, sessions } from '@evdnt/core';
 import { createHome, fail, mockAi } from '../../core/test/daily-setup';
 import { estimateText, roughTime } from '../src/first-run';
-import { runEvdnt } from '../src/run';
+import { providerLine, runEvdnt } from '../src/run';
 import { addEmailCommand, doctorCommand } from '../src/setup';
 
 let home: ReturnType<typeof createHome>;
@@ -223,6 +223,23 @@ test('doctor exits with 1 only for a problem', async () => {
   await doctorCommand(ai);
   expect(process.exitCode).toBe(1);
   expect(out).toContain('PROBLEM  AI: mock is not signed in. Sign in.');
+});
+
+test('a later run names an experimental AI that writes the summaries, and the dashboard gets that same AI', async () => {
+  await runEvdnt({}, ai, user(), showDashboard);
+  out = [];
+  const codex = Object.assign(mockAi(), { name: 'Codex CLI' });
+  const shown: string[] = [];
+  await runEvdnt({}, codex, user(), async (_print, used) => void shown.push(used.name));
+  expect(out[0]).toBe(
+    'Summaries are written by Codex CLI. Codex CLI support is experimental. Report problems at https://github.com/YousefHanafy-SW-ENG/evdnt/issues',
+  );
+  expect(shown).toEqual(['Codex CLI']);
+});
+
+test('providerLine stays quiet for Claude Code', () => {
+  expect(providerLine({ ...mockAi(), name: 'Claude Code' })).toBeUndefined();
+  expect(providerLine({ ...mockAi(), name: 'Antigravity' })).toContain('Antigravity support is experimental.');
 });
 
 test('estimateText', () => {
