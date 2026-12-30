@@ -1,6 +1,8 @@
 # Design
 
-The chosen look for the evdnt dashboard, in dark and light, for desktop and phone.
+**The current look is in [`v2/`](v2/README.md).** Use it first. The screens in this folder are the first version: keep them for the phone layout and for anything v2 does not show.
+
+The first look for the evdnt dashboard, in dark and light, for desktop and phone.
 
 - `screens/`: a picture of every screen. Match these.
 - `source/`: the code of each screen, made in a design tool. Use it for exact colors (CSS variables on `.ev` and `.ev.light`), spacing, sizes, text and phone rules (`max-width: 820px`). Do not copy its structure: rebuild it with React, Tailwind and shadcn/ui.

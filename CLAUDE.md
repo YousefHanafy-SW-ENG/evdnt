@@ -2,7 +2,7 @@
 
 A free, open-source (MIT) CLI and web dashboard. Run `evdnt` at the end of the day and it turns that day's AI coding sessions and git commits into a work log: a summary per project, plus work items with a resume bullet and an interview story. Days roll up into weekly, monthly and yearly reports.
 
-`docs/plan.md` is the source of truth. It has 14 build steps; do only the step you are asked for. The dashboard design is in `docs/design` (read its `README.md` first).
+`docs/plan.md` is the source of truth. It has 14 build steps; do only the step you are asked for. The dashboard design is in `docs/design/v2` (read its `README.md` first); `docs/design` has the first version, still used for phone layouts.
 
 ## How it works
 
