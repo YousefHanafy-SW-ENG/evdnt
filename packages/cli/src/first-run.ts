@@ -1,13 +1,16 @@
 import { createInterface } from 'node:readline';
 import {
+  experimentalNotice,
   HISTORY_DAYS,
   isFirstRun,
   isHistoryChosen,
   previewHistory,
   saveFolders,
   shortenHome,
+  TOOL_NAMES,
   type AiProvider,
   type Estimate,
+  type SessionTool,
 } from '@evdnt/core';
 import { createProgress } from './progress';
 import { plural } from './text';
@@ -75,17 +78,29 @@ export async function confirmStart(
   if (found.folders.length === 0) {
     // With a log, the run itself says that the folder is missing.
     if (!isFirst) return { days };
-    const places = found.searched.map(shortenHome).join(' or ');
+    const places = found.searched.map(shortenHome).join(', ');
     throw new Error(
-      `No Claude Code sessions found in ${places}. Use Claude Code first, or add its folder with: evdnt folder <path> <label>`,
+      `No sessions found in ${places}. Use Claude Code, Codex CLI or Antigravity first, or add a folder with: evdnt folder <path> <label>`,
     );
   }
   const all = found.estimate(days ?? HISTORY_DAYS);
   if (!isFirst && all.projectDays + all.months === 0) return { history: HISTORY_DAYS };
 
-  const folders = found.folders.map((f) => shortenHome(f.path)).join(', ');
+  const byTool = new Map<SessionTool, string[]>();
+  for (const folder of found.folders) {
+    byTool.set(folder.tool, [...(byTool.get(folder.tool) ?? []), shortenHome(folder.path)]);
+  }
+  const from = [...byTool]
+    .map(([tool, paths]) => `${TOOL_NAMES[tool]} (${paths.join(', ')})`)
+    .join(', ');
   const missing = isFirst ? '' : ' with work that is not in your log yet';
-  console.log(`Found ${plural(all.projects, 'project')}${missing}, from Claude Code (${folders}).`);
+  console.log(`Found ${plural(all.projects, 'project')}${missing}, from ${from}.`);
+  const experimental = experimentalNotice([
+    ...found.folders.map((f) => f.tool),
+    ...(provider.name === 'Codex CLI' ? (['codex'] as const) : []),
+    ...(provider.name === 'Antigravity' ? (['antigravity'] as const) : []),
+  ]);
+  if (experimental) console.log(`Note: ${experimental}`);
   const fromCommits = all.months > 0 ? ' Time without sessions is filled in from your git commits.' : '';
   if (found.oldestSession) console.log(`The oldest session is from ${found.oldestSession}.${fromCommits}`);
   const hasAi = ai.status !== 'not_installed' && ai.status !== 'not_signed_in';

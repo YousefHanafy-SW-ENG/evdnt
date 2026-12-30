@@ -22,8 +22,14 @@ afterEach(() => {
 describe('reading', () => {
   test('no file gives the defaults', async () => {
     expect(await readConfig()).toMatchObject({
-      sources: [{ tool: 'claude_code', label: 'personal', path: '~/.claude' }],
+      sources: [
+        { tool: 'claude_code', label: 'personal', path: '~/.claude' },
+        { tool: 'codex', label: 'personal', path: '~/.codex' },
+        { tool: 'antigravity', label: 'cli', path: '~/.gemini/antigravity-cli' },
+        { tool: 'antigravity', label: 'desktop', path: '~/.gemini/antigravity' },
+      ],
       emails: [],
+      hasCustomSources: false,
     });
     expect(existsSync(path())).toBe(false);
   });
@@ -32,6 +38,10 @@ describe('reading', () => {
     vi.stubEnv('EVDNT_AI', 'claude_code');
     expect(await readConfig()).toMatchObject({ ai: 'claude_code' });
     vi.stubEnv('EVDNT_AI', 'codex');
+    expect(await readConfig()).toMatchObject({ ai: 'codex' });
+    vi.stubEnv('EVDNT_AI', 'antigravity');
+    expect(await readConfig()).toMatchObject({ ai: 'antigravity' });
+    vi.stubEnv('EVDNT_AI', 'unsupported_tool');
     await expect(readConfig()).rejects.toThrow('EVDNT_AI');
   });
 
@@ -115,14 +125,29 @@ describe('writing', () => {
     expect(saved().sources[1].label).toBe('client');
   });
 
-  test('folder: explains a wrong one', async () => {
+  test('folder: explains a wrong one and detects Codex and Antigravity folders', async () => {
     home.write('.claude-work/projects/p/x.jsonl', '');
+    home.write('.codex-work/sessions/2026/03/02/r.jsonl', '');
+    home.write('.agy-work/brain/c1/.system_generated/logs/transcript.jsonl', '');
     await expect(addFolder('~/nope', 'x')).rejects.toThrow('There is no folder');
     await expect(addFolder('~/.claude-work/projects', 'work')).rejects.toThrow(
       'evdnt folder ~/.claude-work work',
     );
+    await expect(addFolder('~/.codex-work/sessions', 'codex-work')).rejects.toThrow(
+      'evdnt folder ~/.codex-work codex-work',
+    );
+    await expect(addFolder('~/.agy-work/brain', 'agy-work')).rejects.toThrow(
+      'evdnt folder ~/.agy-work agy-work',
+    );
     await expect(addFolder('~/.claude-work', ' ')).rejects.toThrow('label');
     expect(existsSync(path())).toBe(false);
+
+    expect(await addFolder('~/.codex-work', 'codex-work')).toBe('added');
+    expect(await addFolder('~/.agy-work', 'agy-work')).toBe('added');
+    expect(saved().sources).toEqual([
+      { tool: 'codex', label: 'codex-work', path: '~/.codex-work' },
+      { tool: 'antigravity', label: 'agy-work', path: '~/.agy-work' },
+    ]);
   });
 });
 

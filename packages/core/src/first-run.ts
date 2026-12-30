@@ -4,10 +4,12 @@ import { MAX_EXTRACT_BYTES, splitSessions } from './ai/index';
 import {
   addDays,
   captureDays,
-  ClaudeCodeSource,
+  createSources,
   dayWindow,
   localDate,
+  SUPPORTED_CAPTURE_TOOLS,
   type CapturedSession,
+  type ConfiguredFolder,
   type SourceFolder,
 } from './capture/index';
 import { indexOfFolder, readConfig } from './config';
@@ -35,8 +37,8 @@ export async function isFirstRun(): Promise<boolean> {
 }
 
 export interface Preview {
-  /** The folders with sessions: those in config.json, and CLAUDE_CONFIG_DIR. */
-  folders: SourceFolder[];
+  /** The folders with sessions: those in config.json, plus CLAUDE_CONFIG_DIR and CODEX_HOME. */
+  folders: ConfiguredFolder[];
   /** Where evdnt looked, when it found no folder. */
   searched: string[];
   /** The day of the oldest session that is still there. */
@@ -72,16 +74,25 @@ interface Known {
 /** Looks at what the log can still get from the last `days` days. Saves nothing. */
 export async function previewHistory(days = HISTORY_DAYS): Promise<Preview> {
   const config = await readConfig();
-  const candidates = config.sources.filter((s) => s.tool === 'claude_code').map(({ label, path }) => ({ label, path }));
-  const extra = await unlistedConfigDir(candidates);
-  if (extra) candidates.push(extra);
-  const source = new ClaudeCodeSource(candidates);
-  const folders = await source.detect();
+  const candidates: ConfiguredFolder[] = config.sources
+    .filter((s) => SUPPORTED_CAPTURE_TOOLS.has(s.tool))
+    .map(({ tool, label, path }) => ({ tool, label, path }));
+  const extraClaude = await unlistedConfigDir(candidates);
+  if (extraClaude) candidates.push({ tool: 'claude_code', ...extraClaude });
+  const extraCodex = await unlistedCodexHome(candidates);
+  if (extraCodex) candidates.push({ tool: 'codex', ...extraCodex });
+  const sources = createSources(candidates);
+  const folders: ConfiguredFolder[] = [];
+  for (const source of sources) {
+    for (const folder of await source.detect()) {
+      folders.push({ tool: source.tool, ...folder });
+    }
+  }
   const known = await readKnown(folders);
 
   const today = localDate(new Date());
   const window = { start: dayWindow(addDays(today, 1 - days)).start, end: dayWindow(today).end };
-  const capture = await captureDays([source], window);
+  const capture = await captureDays(sources, window);
   const locator = new ProjectLocator();
   /** AI calls for the summary of each project day, by project and date. */
   const planned = new Map<string, Map<string, number>>();
@@ -233,10 +244,24 @@ export async function unlistedConfigDir(
   const value = process.env.CLAUDE_CONFIG_DIR?.trim();
   if (!value) return undefined;
   const path = resolve(expandHome(value));
-  if ((await indexOfFolder(sources, path)) !== -1) return undefined;
+  if ((await indexOfFolder(sources, path, 'claude_code')) !== -1) return undefined;
   // `~/.claude-work` and `~/work/.claude` both give `work`.
   const label = [basename(path), basename(dirname(path))]
     .map((name) => name.replace(/^\.?(?:claude[-_.]?)?/i, '').replace(/[^\p{L}\p{N}_-]+/gu, '-'))
+    .find((name) => /[\p{L}\p{N}]/u.test(name));
+  return { label: label ?? 'work', path };
+}
+
+/** The folder in CODEX_HOME with a label made from its name, if it is not in the list. */
+export async function unlistedCodexHome(
+  sources: { tool?: string; path: string }[],
+): Promise<SourceFolder | undefined> {
+  const value = process.env.CODEX_HOME?.trim();
+  if (!value) return undefined;
+  const path = resolve(expandHome(value));
+  if ((await indexOfFolder(sources, path, 'codex')) !== -1) return undefined;
+  const label = [basename(path), basename(dirname(path))]
+    .map((name) => name.replace(/^\.?(?:codex[-_.]?)?/i, '').replace(/[^\p{L}\p{N}_-]+/gu, '-'))
     .find((name) => /[\p{L}\p{N}]/u.test(name));
   return { label: label ?? 'work', path };
 }

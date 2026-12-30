@@ -4,7 +4,19 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import type { AiProvider } from './ai/index';
-import { addDays, captureSessions, ClaudeCodeSource, dayWindow, localDate } from './capture/index';
+import {
+  addDays,
+  captureSessions,
+  createSource,
+  dayWindow,
+  EXPERIMENTAL_TOOLS,
+  ISSUES_URL,
+  localDate,
+  SUPPORTED_CAPTURE_TOOLS,
+  TOOL_NAMES,
+  type ConfiguredFolder,
+  type SessionTool,
+} from './capture/index';
 import { configPath, isConfigExposed, readConfig, type Config } from './config';
 import { getHistory } from './daily/history';
 import { savedMachineName } from './daily/machine';
@@ -12,7 +24,7 @@ import { getMeta, listMeta, metaKeys } from './daily/meta';
 import { ProjectLocator } from './daily/projects';
 import { connectDatabase, defaultDatabaseFile, type Database } from './db/client';
 import { projects } from './db/schema';
-import { unlistedConfigDir } from './first-run';
+import { unlistedCodexHome, unlistedConfigDir } from './first-run';
 import { findUnlistedEmails, unlistedEmailHint, userEmail } from './git/index';
 import { git, GitError } from './git/run';
 import { expandHome, shellPath, shortenHome } from './home';
@@ -85,7 +97,7 @@ export async function runDoctor(options: DoctorOptions): Promise<Check[]> {
   });
 
   try {
-    let folders: string[] = [];
+    let folders: ConfiguredFolder[] = [];
     let repos: string[] = [];
     await add('Sessions', async () => {
       if (!config) return skipped('not checked, because of the config');
@@ -95,7 +107,7 @@ export async function runDoctor(options: DoctorOptions): Promise<Check[]> {
       return found.results;
     });
     await add('Kept sessions', async () =>
-      config ? checkKeptSessions(config) : skipped('not checked, because of the config'),
+      config ? checkKeptSessions(config, folders) : skipped('not checked, because of the config'),
     );
     await add('AI', () => checkAi(provider));
     await add('Git email', () => checkGit(config?.emails ?? [], repos));
@@ -197,43 +209,49 @@ function databaseProblem(error: unknown, file: string): Result {
 /** One line per folder, and the repos worked in lately. */
 async function checkSessions(config: Config) {
   const results: Result[] = [];
-  const folders: string[] = [];
+  const folders: ConfiguredFolder[] = [];
   const repos = new Set<string>();
   for (const { tool, label, path } of config.sources) {
-    if (tool !== 'claude_code') {
+    if (!SUPPORTED_CAPTURE_TOOLS.has(tool)) {
       const fix = `Until then you can remove it from ${shortenHome(configPath())}.`;
       results.push(warning(`${label}: evdnt cannot read ${tool} yet.`, fix));
       continue;
     }
-    const root = join(expandHome(path), 'projects');
-    try {
-      await readdir(root);
-    } catch (error) {
-      const { code } = error as NodeJS.ErrnoException;
+    const expanded = expandHome(path);
+    const root = sessionRoot(tool, expanded);
+    const exists = await checkFolderAccess(tool, expanded, root);
+    if (exists !== 'ok') {
+      // Built-in default folders for tools the user does not use stay quiet unless nothing is found.
+      if (!config.hasCustomSources && exists === 'missing') continue;
       results.push(
-        code === 'ENOENT' || code === 'ENOTDIR'
+        exists === 'missing'
           ? problem(
-              `${label}: no Claude Code sessions in ${path}.`,
-              `Use Claude Code once, or add the right folder with: evdnt folder <path> <label>. A folder that is gone can be removed from ${shortenHome(configPath())}.`,
+              `${label}: no ${TOOL_NAMES[tool]} sessions in ${path}.`,
+              `Use ${TOOL_NAMES[tool]} once, or add the right folder with: evdnt folder <path> <label>. A folder that is gone can be removed from ${shortenHome(configPath())}.`,
             )
-          : problem(`${label}: evdnt may not read ${path} (${code}).`, `Run: chmod -R u+rX ${shellPath(root)}`),
+          : problem(`${label}: evdnt may not read ${path} (${exists}).`, `Run: chmod -R u+rX ${shellPath(root)}`),
       );
       continue;
     }
     const today = localDate(new Date());
     const window = { start: dayWindow(addDays(today, 1 - RECENT_DAYS)).start, end: dayWindow(today).end };
-    const source = new ClaudeCodeSource([{ label, path }]);
-    folders.push((await source.detect())[0]?.path ?? expandHome(path));
+    const source = createSource(tool, [{ label, path }])!;
+    const detectedPath = (await source.detect())[0]?.path ?? expanded;
+    folders.push({ tool, label, path: detectedPath });
     const capture = await captureSessions([source], window);
     const sessions = capture.projects.flatMap((p) => p.sessions);
     const [unreadable] = capture.unreadable;
+    const tag =
+      tool === 'claude_code'
+        ? label
+        : `${label} (${TOOL_NAMES[tool]}${EXPERIMENTAL_TOOLS.has(tool) ? ', experimental' : ''})`;
     results.push(
       unreadable
         ? problem(
-            `${label}: ${capture.unreadable.length} unreadable in ${path}, such as ${unreadable}.`,
+            `${tag}: ${capture.unreadable.length} unreadable in ${path}, such as ${unreadable}.`,
             `Run: chmod -R u+rX ${shellPath(root)}`,
           )
-        : ok(`${label}: ${path}, ${sessions.length} session${sessions.length === 1 ? '' : 's'} in the last ${RECENT_DAYS} days`),
+        : ok(`${tag}: ${path}, ${sessions.length} session${sessions.length === 1 ? '' : 's'} in the last ${RECENT_DAYS} days`),
     );
     const locator = new ProjectLocator();
     for (const session of sessions) {
@@ -241,16 +259,61 @@ async function checkSessions(config: Config) {
       if (folder) repos.add(folder);
     }
   }
-  const extra = await unlistedConfigDir(config.sources);
-  if (extra) {
+  if (!config.hasCustomSources && folders.length === 0) {
+    const places = config.sources
+      .filter((s) => SUPPORTED_CAPTURE_TOOLS.has(s.tool))
+      .map((s) => s.path)
+      .join(', ');
+    results.push(
+      problem(
+        `no sessions found in ${places}.`,
+        'Use Claude Code, Codex CLI or Antigravity once, or add a folder with: evdnt folder <path> <label>.',
+      ),
+    );
+  }
+  const extraClaude = await unlistedConfigDir(config.sources);
+  if (extraClaude) {
     results.push(
       warning(
-        `CLAUDE_CONFIG_DIR is ${shortenHome(extra.path)}, which evdnt does not read.`,
-        `Run: evdnt folder ${shellPath(extra.path)} ${extra.label}`,
+        `CLAUDE_CONFIG_DIR is ${shortenHome(extraClaude.path)}, which evdnt does not read.`,
+        `Run: evdnt folder ${shellPath(extraClaude.path)} ${extraClaude.label}`,
+      ),
+    );
+  }
+  const extraCodex = await unlistedCodexHome(config.sources);
+  if (extraCodex) {
+    results.push(
+      warning(
+        `CODEX_HOME is ${shortenHome(extraCodex.path)}, which evdnt does not read.`,
+        `Run: evdnt folder ${shellPath(extraCodex.path)} ${extraCodex.label}`,
       ),
     );
   }
   return { results, folders, repos: [...repos] };
+}
+
+function sessionRoot(tool: SessionTool, folder: string): string {
+  if (tool === 'codex') return join(folder, 'sessions');
+  if (tool === 'antigravity') return join(folder, 'brain');
+  return join(folder, 'projects');
+}
+
+async function checkFolderAccess(
+  tool: SessionTool,
+  folder: string,
+  root: string,
+): Promise<'ok' | 'missing' | string> {
+  try {
+    await readdir(root);
+    return 'ok';
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (tool === 'antigravity' && (code === 'ENOENT' || code === 'ENOTDIR')) {
+      const hasDb = await stat(join(folder, 'conversation_summaries.db')).then((s) => s.isFile(), () => false);
+      if (hasDb) return 'ok';
+    }
+    return code === 'ENOENT' || code === 'ENOTDIR' ? 'missing' : (code ?? 'EACCES');
+  }
 }
 
 /**
@@ -276,10 +339,12 @@ async function keepDays(folder: string): Promise<number> {
   return DEFAULT_KEEP_DAYS;
 }
 
-async function checkKeptSessions({ sources }: Config): Promise<Result[]> {
+async function checkKeptSessions(config: Config, detected: ConfiguredFolder[]): Promise<Result[]> {
   const results: Result[] = [];
-  for (const { tool, label, path } of sources) {
-    if (tool !== 'claude_code') continue;
+  const claudeFolders = config.hasCustomSources
+    ? config.sources.filter((s) => s.tool === 'claude_code')
+    : detected.filter((f) => f.tool === 'claude_code');
+  for (const { label, path } of claudeFolders) {
     const days = await keepDays(expandHome(path));
     const text = `${label}: Claude Code keeps sessions for ${days} days`;
     const file = shortenHome(join(expandHome(path), 'settings.json'));
@@ -290,6 +355,9 @@ async function checkKeptSessions({ sources }: Config): Promise<Result[]> {
           : text,
       ),
     );
+  }
+  if (results.length === 0 && detected.length > 0) {
+    results.push(ok('no automatic 30-day session cleanup for the detected tools'));
   }
   return results;
 }
@@ -310,13 +378,21 @@ async function checkLog(db: Database): Promise<Result> {
 }
 
 async function checkAi(provider: AiProvider): Promise<Result> {
+  const isExperimental = provider.name === 'Codex CLI' || provider.name === 'Antigravity';
+  const label = isExperimental ? `${provider.name} (experimental)` : provider.name;
   const { status, fix = 'Run: evdnt doctor' } = await provider.check();
-  if (status === 'ready') return ok(`${provider.name}, installed and signed in`);
-  if (status === 'not_installed') {
-    return problem(`${provider.name} is not installed, so evdnt saves stats only.`, fix);
+  if (status === 'ready') {
+    return ok(
+      isExperimental
+        ? `${label}, installed and signed in. Report problems at ${ISSUES_URL}`
+        : `${label}, installed and signed in`,
+    );
   }
-  if (status === 'not_signed_in') return problem(`${provider.name} is not signed in.`, fix);
-  return warning(`${provider.name} is installed, but does not say whether it is signed in.`, fix);
+  if (status === 'not_installed') {
+    return problem(`${label} is not installed, so evdnt saves stats only.`, fix);
+  }
+  if (status === 'not_signed_in') return problem(`${label} is not signed in.`, fix);
+  return warning(`${label} is installed, but does not say whether it is signed in.`, fix);
 }
 
 async function checkGit(emails: string[], repos: string[]): Promise<Result[]> {
@@ -368,21 +444,23 @@ async function checkUnfinished(db: Database): Promise<Result> {
   return warning(`${count} without a summary (${shown}). Reason: ${last.why}`, 'To try again, run: evdnt');
 }
 
-async function checkLastRun(db: Database, folders: string[]): Promise<Result> {
+async function checkLastRun(db: Database, folders: ConfiguredFolder[]): Promise<Result> {
   const machine = await savedMachineName();
-  const runs: { at: Date; keep: number }[] = [];
-  for (const folder of folders) {
+  const runs: { at: Date; keep?: number }[] = [];
+  for (const { tool, path: folder } of folders) {
     const value = machine && (await getMeta(db, metaKeys.lastRun(machine, folder)));
     if (!value) {
       return warning(`evdnt has not finished a run for ${shortenHome(folder)} yet.`, 'Run: evdnt');
     }
-    runs.push({ at: new Date(value), keep: await keepDays(folder) });
+    runs.push({ at: new Date(value), keep: tool === 'claude_code' ? await keepDays(folder) : undefined });
   }
   const oldest = runs.sort((a, b) => +a.at - +b.at)[0];
   if (!oldest) return skipped('not checked, because there is no session folder');
   const days = Math.floor((Date.now() - oldest.at.getTime()) / (24 * 3600_000));
   const when = `${localDate(oldest.at)} (${days === 0 ? 'less than a day' : days === 1 ? '1 day' : `${days} days`} ago)`;
-  const keep = Math.min(...runs.map((run) => run.keep));
+  const claudeKeeps = runs.map((run) => run.keep).filter((k): k is number => k !== undefined);
+  if (claudeKeeps.length === 0) return ok(when);
+  const keep = Math.min(...claudeKeeps);
   if (days <= Math.max(1, keep - MARGIN_DAYS)) return ok(when);
   const text = `${when}. Claude Code deletes sessions after ${keep} days.`;
   return warning(text, 'To save them before that, run: evdnt');

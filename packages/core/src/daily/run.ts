@@ -3,9 +3,12 @@ import { matchItems, summarizeDay, type AiProvider, type FailureCause, type Summ
 import {
   addDays,
   captureDays,
-  ClaudeCodeSource,
+  createSources,
   dayWindow,
   localDate,
+  SUPPORTED_CAPTURE_TOOLS,
+  TOOL_NAMES,
+  type ConfiguredFolder,
 } from '../capture/index';
 import { protectConfig, readConfig, type Config } from '../config';
 import { openDatabase, type Database } from '../db/client';
@@ -119,16 +122,30 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
 
   progress('Reading sessions');
   for (const { tool } of options.sources) {
-    if (tool !== 'claude_code') warn(`Skipped ${tool} in config.json: evdnt cannot read it yet.`);
+    if (!SUPPORTED_CAPTURE_TOOLS.has(tool)) warn(`Skipped ${tool} in config.json: evdnt cannot read it yet.`);
   }
-  const claudeCode = new ClaudeCodeSource(options.sources.filter((s) => s.tool === 'claude_code'));
-  const folders = await claudeCode.detect();
-  const found = new Set(folders.map((f) => f.path));
-  const missing = options.sources.filter(
-    (s) => s.tool === 'claude_code' && !found.has(expandHome(s.path)),
-  );
-  if (missing.length > 0) {
-    warn(`No Claude Code sessions found in ${missing.map((s) => s.path).join(', ')}.`);
+  const sources = createSources(options.sources);
+  const folders: ConfiguredFolder[] = [];
+  for (const source of sources) {
+    for (const folder of await source.detect()) {
+      folders.push({ tool: source.tool, ...folder });
+    }
+  }
+  const found = new Set(folders.map((f) => `${f.tool}:${f.path}`));
+  if (options.hasCustomSources) {
+    const missingByTool = new Map<ConfiguredFolder['tool'], string[]>();
+    for (const s of options.sources) {
+      if (!SUPPORTED_CAPTURE_TOOLS.has(s.tool)) continue;
+      if (!found.has(`${s.tool}:${expandHome(s.path)}`)) {
+        missingByTool.set(s.tool, [...(missingByTool.get(s.tool) ?? []), s.path]);
+      }
+    }
+    for (const [tool, paths] of missingByTool) {
+      warn(`No ${TOOL_NAMES[tool]} sessions found in ${paths.join(', ')}.`);
+    }
+  } else if (folders.length === 0) {
+    const searched = options.sources.filter((s) => SUPPORTED_CAPTURE_TOOLS.has(s.tool)).map((s) => s.path);
+    warn(`No sessions found in ${searched.join(', ')}.`);
   }
 
   // Which days?
@@ -151,7 +168,7 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
       (history !== undefined && date >= history.from && date <= history.to));
   const wholeWindow = { start: dayWindow(firstDate).start, end: dayWindow(today).end };
 
-  const capture = await captureDays([claudeCode], wholeWindow);
+  const capture = await captureDays(sources, wholeWindow);
   for (const path of capture.unreadable) warnUnread(`Skipped, could not read: ${path}`);
   if (capture.brokenLines > 0) warn(`Skipped ${capture.brokenLines} broken lines in session files.`);
   const activeDates = new Set([...unfinishedDates, ...[...capture.days.keys()].filter(isWanted)]);

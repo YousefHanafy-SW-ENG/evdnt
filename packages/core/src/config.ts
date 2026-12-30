@@ -2,13 +2,22 @@ import { randomBytes } from 'node:crypto';
 import { chmod, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
-import type { SourceFolder } from './capture/types';
+import type { ConfiguredFolder, SessionTool, SourceFolder } from './capture/types';
 import { evdntHome, expandHome, shellPath, shortenHome } from './home';
 import { findJsonMistake } from './json-mistake';
 
 const text = z.string().trim().min(1);
 
-const DEFAULT_SOURCE = { tool: 'claude_code', label: 'personal', path: '~/.claude' } as const;
+export const SESSION_TOOLS = ['claude_code', 'codex', 'antigravity', 'gemini_cli', 'cursor'] as const;
+export const AI_PROVIDERS = ['claude_code', 'codex', 'antigravity'] as const;
+export type AiProviderId = (typeof AI_PROVIDERS)[number];
+
+export const DEFAULT_SOURCES: readonly ConfiguredFolder[] = [
+  { tool: 'claude_code', label: 'personal', path: '~/.claude' },
+  { tool: 'codex', label: 'personal', path: '~/.codex' },
+  { tool: 'antigravity', label: 'cli', path: '~/.gemini/antigravity-cli' },
+  { tool: 'antigravity', label: 'desktop', path: '~/.gemini/antigravity' },
+];
 
 /** Unknown fields are allowed here and kept when evdnt changes the file. */
 const configSchema = z.object({
@@ -16,20 +25,23 @@ const configSchema = z.object({
   sources: z
     .array(
       z.object({
-        tool: z.enum(['claude_code', 'codex', 'gemini_cli', 'cursor']),
+        tool: z.enum(SESSION_TOOLS),
         label: text,
         path: text,
       }),
     )
     .min(1)
-    .default([DEFAULT_SOURCE]),
+    .default([...DEFAULT_SOURCES]),
   /** Emails the user commits with, besides git's own user.email. */
   emails: z.array(text).default([]),
   /** The AI that writes the summaries. */
-  ai: z.enum(['claude_code']).optional(),
+  ai: z.enum(AI_PROVIDERS).optional(),
 });
 
-export type Config = z.infer<typeof configSchema>;
+export type Config = z.infer<typeof configSchema> & {
+  /** Whether `sources` was explicitly listed in config.json (as opposed to built-in defaults). */
+  hasCustomSources?: boolean;
+};
 type RawConfig = Record<string, unknown>;
 
 export const configPath = () => join(evdntHome(), 'config.json');
@@ -39,15 +51,17 @@ export const configPath = () => join(evdntHome(), 'config.json');
  * one is an error that says where the mistake is, without quoting the file.
  */
 export async function readConfig(): Promise<Config> {
-  const { config } = await readFileConfig();
+  const { raw, config } = await readFileConfig();
   const ai = configSchema.shape.ai.safeParse(process.env.EVDNT_AI?.trim() || undefined);
   if (!ai.success) {
-    throw new Error('EVDNT_AI has a value evdnt does not support yet. Set it to claude_code, or unset it.');
+    throw new Error(
+      `EVDNT_AI has a value evdnt does not support yet. Set it to ${AI_PROVIDERS.join(', ')}, or unset it.`,
+    );
   }
-  return { ...config, ai: ai.data ?? config.ai };
+  return { ...config, ai: ai.data ?? config.ai, hasCustomSources: raw.sources !== undefined };
 }
 
-async function readFileConfig(): Promise<{ raw: RawConfig; config: Config }> {
+async function readFileConfig(): Promise<{ raw: RawConfig; config: z.infer<typeof configSchema> }> {
   const path = configPath();
   let content = '{}';
   try {
@@ -107,7 +121,17 @@ export async function addEmail(address: string): Promise<boolean> {
   return true;
 }
 
-/** Adds a Claude Code session folder, or gives a known one another label. */
+/** Identifies which supported AI tool owns a session folder, if any. */
+export async function detectFolderTool(folder: string): Promise<'claude_code' | 'codex' | 'antigravity' | undefined> {
+  if (await isFolder(join(folder, 'projects'))) return 'claude_code';
+  if (await isFolder(join(folder, 'sessions'))) return 'codex';
+  if ((await isFolder(join(folder, 'brain'))) || (await isFile(join(folder, 'conversation_summaries.db')))) {
+    return 'antigravity';
+  }
+  return undefined;
+}
+
+/** Adds a Claude Code, Codex CLI or Antigravity session folder, or gives a known one another label. */
 export async function addFolder(
   path: string,
   label: string,
@@ -116,22 +140,34 @@ export async function addFolder(
   if (!name || /\p{Cc}/u.test(name)) throw new Error('The label cannot be empty. Use one such as work.');
   const folder = resolve(expandHome(path));
   if (!(await isFolder(folder))) throw new Error(`There is no folder ${folder}.`);
-  if (!(await hasSessions(folder))) {
+  const tool = await detectFolderTool(folder);
+  if (!tool) {
     const parent = dirname(folder);
-    const hint =
-      basename(folder) === 'projects' && (await hasSessions(parent))
-        ? `Use the folder above it: evdnt folder ${shellPath(parent)} ${shellPath(name)}`
-        : 'Use the folder that CLAUDE_CONFIG_DIR points to, after using Claude Code with it once.';
-    throw new Error(`${folder} has no Claude Code sessions (no "projects" folder). ${hint}`);
+    const sub = basename(folder);
+    const parentTool = (sub === 'projects' || sub === 'sessions' || sub === 'brain')
+      ? await detectFolderTool(parent)
+      : undefined;
+    const hint = parentTool
+      ? `Use the folder above it: evdnt folder ${shellPath(parent)} ${shellPath(name)}`
+      : 'Use a Claude Code folder (with "projects"), a Codex CLI folder (with "sessions"), or an Antigravity folder (with "brain").';
+    throw new Error(`${folder} has no recognized AI sessions (no "projects", "sessions" or "brain" folder). ${hint}`);
   }
 
   const { raw } = await readFileConfig();
-  // The list replaces the default folder, so that one has to be in it too.
-  const isDefaultUsed = !raw.sources && (await hasSessions(expandHome(DEFAULT_SOURCE.path)));
-  const sources = (raw.sources ?? (isDefaultUsed ? [DEFAULT_SOURCE] : [])) as Config['sources'];
-  const index = await indexOfFolder(sources, folder);
+  // The list replaces the defaults, so any default folders that exist on this machine stay in it too.
+  let sources: Config['sources'];
+  if (raw.sources) {
+    sources = raw.sources as Config['sources'];
+  } else {
+    const existingDefaults: Config['sources'] = [];
+    for (const def of DEFAULT_SOURCES) {
+      if (await detectFolderTool(expandHome(def.path))) existingDefaults.push({ ...def });
+    }
+    sources = existingDefaults;
+  }
+  const index = await indexOfFolder(sources, folder, tool);
   if (index === -1) {
-    const added = { tool: 'claude_code', label: name, path: shortenHome(folder) };
+    const added = { tool, label: name, path: shortenHome(folder) };
     await writeConfig({ ...raw, sources: [...sources, added] });
     return 'added';
   }
@@ -141,21 +177,22 @@ export async function addFolder(
 }
 
 /** Saves the folders found by the first run, next to those already listed. */
-export async function saveFolders(folders: SourceFolder[]): Promise<void> {
+export async function saveFolders(folders: (SourceFolder & { tool?: SessionTool })[]): Promise<void> {
   const { raw } = await readFileConfig();
   const sources = [...((raw.sources ?? []) as Config['sources'])];
   const before = sources.length;
-  for (const { label, path } of folders) {
-    if ((await indexOfFolder(sources, path)) !== -1) continue;
-    sources.push({ tool: 'claude_code', label, path: shortenHome(resolve(path)) });
+  for (const { tool = 'claude_code', label, path } of folders) {
+    if ((await indexOfFolder(sources, path, tool)) !== -1) continue;
+    sources.push({ tool, label, path: shortenHome(resolve(path)) });
   }
   if (sources.length > before) await writeConfig({ ...raw, sources });
 }
 
-/** Finds a Claude Code folder in a list, also when it is written differently or a symlink. */
+/** Finds a session folder in a list, also when it is written differently or a symlink. */
 export async function indexOfFolder(
   sources: { tool?: string; path: string }[],
   path: string,
+  tool: SessionTool = 'claude_code',
 ): Promise<number> {
   const real = (p: string) => {
     const full = resolve(expandHome(p.trim()));
@@ -163,14 +200,19 @@ export async function indexOfFolder(
   };
   const wanted = await real(path);
   const paths = await Promise.all(sources.map((s) => real(s.path)));
-  return sources.findIndex((s, i) => (s.tool ?? 'claude_code') === 'claude_code' && paths[i] === wanted);
+  return sources.findIndex((s, i) => (s.tool ?? 'claude_code') === tool && paths[i] === wanted);
 }
-
-const hasSessions = (folder: string) => isFolder(join(folder, 'projects'));
 
 function isFolder(path: string): Promise<boolean> {
   return stat(path).then(
     (s) => s.isDirectory(),
+    () => false,
+  );
+}
+
+function isFile(path: string): Promise<boolean> {
+  return stat(path).then(
+    (s) => s.isFile(),
     () => false,
   );
 }

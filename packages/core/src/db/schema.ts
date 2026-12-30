@@ -39,7 +39,9 @@ export const sessions = sqliteTable(
   {
     id: id(),
     projectId: projectId(),
-    source: text('source', { enum: ['claude_code', 'codex', 'gemini_cli', 'cursor'] }).notNull(),
+    source: text('source', {
+      enum: ['claude_code', 'codex', 'antigravity', 'gemini_cli', 'cursor'],
+    }).notNull(),
     /** The session id given by the AI tool. */
     externalId: text('external_id').notNull(),
     /** Label of the session folder, such as `personal` or `work`. */

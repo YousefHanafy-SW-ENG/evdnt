@@ -186,8 +186,22 @@ test('evdnt email or doctor before the first run does not replace the question',
 test('no session folder is a clear message', async () => {
   vi.stubEnv('HOME', join(home.home, 'empty'));
   await runEvdnt({}, ai, user(), showDashboard);
-  expect(out).toEqual([expect.stringContaining('No Claude Code sessions found in ~/.claude.')]);
+  expect(out).toEqual([expect.stringContaining('No sessions found in ~/.claude, ~/.codex')]);
   expect(process.exitCode).toBe(1);
+});
+
+test('detects and saves Codex CLI and Antigravity folders alongside Claude Code', async () => {
+  home.write('.codex/sessions/2026/03/02/rollout-1.jsonl', '');
+  home.write('.gemini/antigravity-cli/brain/conv-1/.system_generated/logs/transcript.jsonl', '');
+  await runEvdnt({}, ai, user(), showDashboard);
+  expect(out[0]).toContain('Claude Code (~/.claude), Codex CLI (~/.codex), Antigravity (~/.gemini/antigravity-cli)');
+  expect(out[1]).toContain('Codex CLI and Antigravity support are experimental.');
+  expect(out[1]).toContain('github.com/YousefHanafy-SW-ENG/evdnt/issues');
+  expect(JSON.parse(readFileSync(join(home.home, '.evdnt/config.json'), 'utf8')).sources).toEqual([
+    { tool: 'claude_code', label: 'personal', path: '~/.claude' },
+    { tool: 'codex', label: 'personal', path: '~/.codex' },
+    { tool: 'antigravity', label: 'cli', path: '~/.gemini/antigravity-cli' },
+  ]);
 });
 
 test('a run names an unlisted email with my name in one line', async () => {

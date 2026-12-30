@@ -5,7 +5,19 @@ export * from './capture/index';
 export * from './redact/index';
 export * from './git/index';
 export * from './ai/index';
-export { addEmail, addFolder, configPath, readConfig, saveFolders, type Config } from './config';
+export {
+  addEmail,
+  addFolder,
+  AI_PROVIDERS,
+  configPath,
+  DEFAULT_SOURCES,
+  detectFolderTool,
+  readConfig,
+  saveFolders,
+  SESSION_TOOLS,
+  type AiProviderId,
+  type Config,
+} from './config';
 export * from './doctor';
 export * from './first-run';
 export { evdntHome, shortenHome } from './home';

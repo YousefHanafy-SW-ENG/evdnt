@@ -88,18 +88,31 @@ describe('database', () => {
 
 test('session folders', async () => {
   home.write('.claude-work/projects/p/x.jsonl', '');
+  home.write('.codex/sessions/2026/03/10/rollout-1.jsonl', '');
+  home.write('.codex-work/sessions/2026/03/10/rollout-2.jsonl', '');
+  home.write('.gemini/antigravity-cli/brain/c1/.system_generated/logs/transcript.jsonl', '');
   vi.stubEnv('CLAUDE_CONFIG_DIR', join(home.home, '.claude-work'));
+  vi.stubEnv('CODEX_HOME', join(home.home, '.codex-work'));
   config({
     sources: [
       { tool: 'claude_code', label: 'personal', path: '~/.claude' },
       { tool: 'claude_code', label: 'old', path: '~/gone' },
       { tool: 'codex', label: 'codex', path: '~/.codex' },
+      { tool: 'antigravity', label: 'agy', path: '~/.gemini/antigravity-cli' },
+      { tool: 'gemini_cli', label: 'gemini', path: '~/.gemini' },
     ],
   });
-  expect(bad(await doctor()).filter((l) => l.includes('Sessions'))).toEqual([
+  const checks = await doctor();
+  expect(bad(checks).filter((l) => l.includes('Sessions'))).toEqual([
     expect.stringMatching(/^problem Sessions: old: no Claude Code sessions in ~\/gone/),
-    expect.stringMatching(/^warning Sessions: codex: evdnt cannot read codex yet/),
+    expect.stringMatching(/^warning Sessions: gemini: evdnt cannot read gemini_cli yet/),
     expect.stringMatching(/Run: evdnt folder ~\/\.claude-work work$/),
+    expect.stringMatching(/Run: evdnt folder ~\/\.codex-work work$/),
+  ]);
+  expect(checks.filter((c) => c.name === 'Sessions' && c.status === 'ok').map((c) => c.text)).toEqual([
+    expect.stringMatching(/^personal: ~\/\.claude, 1 session/),
+    expect.stringMatching(/^codex \(Codex CLI, experimental\): ~\/\.codex, 0 sessions/),
+    expect.stringMatching(/^agy \(Antigravity, experimental\): ~\/\.gemini\/antigravity-cli, 0 sessions/),
   ]);
 });
 

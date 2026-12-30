@@ -1,4 +1,4 @@
-import { ClaudeCodeProvider, runDaily, type AiProvider, type DailyEvent } from '@evdnt/core';
+import { resolveAiProvider, runDaily, type AiProvider, type DailyEvent } from '@evdnt/core';
 import { openDashboard } from './dashboard';
 import { confirmStart, terminal, type Start, type Terminal } from './first-run';
 import { createProgress, type Progress } from './progress';
@@ -7,12 +7,13 @@ import { fail, plural } from './text';
 /** Plain `evdnt` and `evdnt --days N`: saves the work, then shows the dashboard. */
 export async function runEvdnt(
   { days, yes = false, open = true }: { days?: number; yes?: boolean; open?: boolean },
-  provider: AiProvider = new ClaudeCodeProvider(),
+  provider?: AiProvider,
   user: Terminal = terminal,
   showDashboard: (print: (line: string) => void) => Promise<void> = openDashboard,
 ): Promise<void> {
   try {
-    const start = await confirmStart({ days, yes }, provider, user);
+    const ai = provider ?? (await resolveAiProvider());
+    const start = await confirmStart({ days, yes }, ai, user);
     if (!start) return;
     // Without a terminal, such as in a script, nobody could press Ctrl+C.
     const canOpen = open && user.isInteractive();
@@ -25,7 +26,7 @@ export async function runEvdnt(
       dashboard = showDashboard(print).catch(fail);
     };
     // A failure of the AI is no reason to stop here: older work and the stats are still there.
-    const isSaved = await saveWork(start, provider, onReady);
+    const isSaved = await saveWork(start, ai, onReady);
     if (dashboard) await dashboard;
     else if (isSaved && canOpen) await showDashboard(console.log);
   } catch (error) {

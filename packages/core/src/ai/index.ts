@@ -1,4 +1,7 @@
+export { AntigravityProvider, type AntigravityOptions } from './antigravity';
 export { ClaudeCodeProvider, type ClaudeCodeOptions } from './claude-code';
+export { CodexProvider, type CodexOptions } from './codex';
+export { createAiProvider, resolveAiProvider, type ResolveAiOptions } from './resolve';
 export {
   daySummarySchema,
   MAX_EXTRACT_BYTES,

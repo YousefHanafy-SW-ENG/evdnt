@@ -4,15 +4,23 @@ export interface TimeWindow {
   end: Date;
 }
 
+/** Supported and planned AI tools whose sessions evdnt knows about. */
+export type SessionTool = 'claude_code' | 'codex' | 'antigravity' | 'gemini_cli' | 'cursor';
+
 /** A session folder and its account label, as listed in config.json. */
 export interface SourceFolder {
   label: string;
   path: string;
 }
 
+/** A session folder paired with the AI tool that owns it. */
+export interface ConfiguredFolder extends SourceFolder {
+  tool: SessionTool;
+}
+
 /** One session, limited to the messages inside the requested window. */
 export interface SessionInfo {
-  source: 'claude_code' | 'codex' | 'gemini_cli' | 'cursor';
+  source: SessionTool;
   externalId: string;
   /** Label of the folder it was found in. */
   account: string;

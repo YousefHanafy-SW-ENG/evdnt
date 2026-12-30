@@ -1,7 +1,7 @@
 import {
   addEmail,
   addFolder,
-  ClaudeCodeProvider,
+  resolveAiProvider,
   runDoctor,
   type AiProvider,
   type Check,
@@ -39,8 +39,9 @@ export async function addEmailCommand(address: string): Promise<void> {
 const LABELS = { ok: 'OK', warning: 'WARNING', problem: 'PROBLEM', skipped: 'SKIPPED' };
 
 /** `evdnt doctor` */
-export async function doctorCommand(provider: AiProvider = new ClaudeCodeProvider()): Promise<void> {
-  const checks = await runDoctor({ provider });
+export async function doctorCommand(provider?: AiProvider): Promise<void> {
+  const ai = provider ?? (await resolveAiProvider(undefined, { ignoreConfigError: true }));
+  const checks = await runDoctor({ provider: ai });
   for (const check of checks) console.log(checkLine(check));
   const count = (status: Check['status']) => checks.filter((c) => c.status === status).length;
   const problems = count('problem');

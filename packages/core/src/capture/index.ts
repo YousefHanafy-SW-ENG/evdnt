@@ -1,8 +1,63 @@
-import type { SessionExtract, SessionInfo, SessionSource, TimeWindow } from './types';
+import { AntigravitySource } from './antigravity';
+import { ClaudeCodeSource } from './claude-code';
+import { CodexSource } from './codex';
+import type {
+  ConfiguredFolder,
+  SessionExtract,
+  SessionInfo,
+  SessionSource,
+  SessionTool,
+  SourceFolder,
+  TimeWindow,
+} from './types';
 
+export { AntigravitySource } from './antigravity';
 export { ClaudeCodeSource } from './claude-code';
+export { CodexSource } from './codex';
 export * from './types';
 export { addDays, datesBetween, dayWindow, localDate } from './window';
+
+export const TOOL_NAMES: Record<SessionTool, string> = {
+  claude_code: 'Claude Code',
+  codex: 'Codex CLI',
+  antigravity: 'Antigravity',
+  gemini_cli: 'Gemini CLI',
+  cursor: 'Cursor',
+};
+
+export const SUPPORTED_CAPTURE_TOOLS = new Set<SessionTool>(['claude_code', 'codex', 'antigravity']);
+export const EXPERIMENTAL_TOOLS = new Set<SessionTool>(['codex', 'antigravity', 'gemini_cli', 'cursor']);
+export const ISSUES_URL = 'https://github.com/YousefHanafy-SW-ENG/evdnt/issues';
+
+/** One-line notice for experimental tools, or undefined when none are present. */
+export function experimentalNotice(tools: Iterable<SessionTool>): string | undefined {
+  const names = [...new Set(tools)].filter((t) => EXPERIMENTAL_TOOLS.has(t)).map((t) => TOOL_NAMES[t]);
+  if (names.length === 0) return undefined;
+  const verb = names.length === 1 ? 'is' : 'are';
+  return `${names.join(' and ')} support ${verb} experimental. Report problems at ${ISSUES_URL}`;
+}
+
+export function createSource(tool: SessionTool, folders: SourceFolder[]): SessionSource | undefined {
+  if (tool === 'claude_code') return new ClaudeCodeSource(folders);
+  if (tool === 'codex') return new CodexSource(folders);
+  if (tool === 'antigravity') return new AntigravitySource(folders);
+  return undefined;
+}
+
+/** Instantiates one SessionSource per supported tool that appears in `configured`. */
+export function createSources(configured: readonly ConfiguredFolder[]): SessionSource[] {
+  const byTool = new Map<SessionTool, SourceFolder[]>();
+  for (const { tool, label, path } of configured) {
+    if (!SUPPORTED_CAPTURE_TOOLS.has(tool)) continue;
+    byTool.set(tool, [...(byTool.get(tool) ?? []), { label, path }]);
+  }
+  const sources: SessionSource[] = [];
+  for (const [tool, folders] of byTool) {
+    const source = createSource(tool, folders);
+    if (source) sources.push(source);
+  }
+  return sources;
+}
 
 export interface CapturedSession extends SessionInfo {
   extract: SessionExtract;

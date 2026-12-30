@@ -3,8 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
+  AntigravityProvider,
   ClaudeCodeProvider,
+  CodexProvider,
   MAX_EXTRACT_BYTES,
+  resolveAiProvider,
   splitSessions,
   summarizeDay,
   type AiProvider,
@@ -262,5 +265,349 @@ else {
     expect(result.status).toBe(status);
     expect(JSON.stringify(result)).not.toContain('me@example.com');
     expect(provider.calls).toBe(0);
+  });
+});
+
+describe('CodexProvider', () => {
+  let home: string;
+
+  beforeEach(() => {
+    home = realpathSync(mkdtempSync(join(tmpdir(), 'evdnt-codex-ai-')));
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('PATH', `${home}:${process.env.PATH}`);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  function fakeCodex(...replies: { lines?: object[]; stderr?: string; code?: number; hang?: boolean }[]) {
+    writeFileSync(join(home, 'replies.json'), JSON.stringify(replies));
+    writeFileSync(
+      join(home, 'codex'),
+      `#!${process.execPath}
+const fs = require('node:fs');
+const log = ${JSON.stringify(join(home, 'calls.jsonl'))};
+const n = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\\n').length : 0;
+const call = { args: process.argv.slice(2), cwd: process.cwd(), env: process.env, stdin: fs.readFileSync(0, 'utf8') };
+fs.appendFileSync(log, JSON.stringify(call) + '\\n');
+const reply = JSON.parse(fs.readFileSync(${JSON.stringify(join(home, 'replies.json'))}, 'utf8'))[n];
+if (reply.hang) setInterval(() => {}, 1000);
+else {
+  for (const line of reply.lines ?? []) console.log(JSON.stringify(line));
+  if (reply.stderr) process.stderr.write(reply.stderr);
+  process.exitCode = reply.code ?? 0;
+}
+`,
+    );
+    chmodSync(join(home, 'codex'), 0o755);
+  }
+  const calls = (): { args: string[]; cwd: string; env: Record<string, string>; stdin: string }[] =>
+    readFileSync(join(home, 'calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const okReply = (text: string) => ({
+    lines: [
+      { type: 'thread.started', thread_id: 't1' },
+      { type: 'item.completed', item: { id: 'i0', type: 'agent_message', text, phase: 'final_answer' } },
+      { type: 'turn.completed' },
+    ],
+  });
+  const good = okReply(JSON.stringify(reply));
+  const run = (options = {}) => summarizeDay(new CodexProvider(options), day());
+
+  test('runs codex exec from ~/.evdnt/ai with input on stdin and sandboxing flags', async () => {
+    fakeCodex(good);
+    vi.stubEnv('OPENAI_API_KEY', 'not-for-evdnt');
+    vi.stubEnv('CODEX_API_KEY', 'also-not-for-evdnt');
+    vi.stubEnv('CODEX_THREAD_ID', 'outer');
+    vi.stubEnv('CODEX_HOME', '/work/codex');
+    expect(await run()).toEqual({ status: 'ok', data: reply });
+    const [call] = calls();
+    expect(call!.cwd).toBe(join(home, '.evdnt', 'ai'));
+    expect(call!.stdin).toContain('You write my work log');
+    expect(call!.stdin).toContain('User: fix the cart total');
+    expect(call!.args).toEqual(
+      expect.arrayContaining([
+        'exec',
+        '--ephemeral',
+        '--ignore-user-config',
+        '--ignore-rules',
+        '--no-read-memories',
+        '--no-subagents',
+        '--disable',
+        'shell_tool',
+        '--disable',
+        'unified_exec',
+        '--sandbox',
+        'read-only',
+        '--json',
+        '-',
+      ]),
+    );
+    expect(call!.env).not.toHaveProperty('OPENAI_API_KEY');
+    expect(call!.env).not.toHaveProperty('CODEX_API_KEY');
+    expect(call!.env).not.toHaveProperty('CODEX_THREAD_ID');
+    expect(call!.env.CODEX_HOME).toBe('/work/codex');
+  });
+
+  test('passes --model when configured', async () => {
+    fakeCodex(good);
+    await run({ model: 'gpt-5.4' });
+    expect(calls()[0]!.args).toEqual(expect.arrayContaining(['--model', 'gpt-5.4']));
+  });
+
+  test('retries once after a bad reply, then gives bad_reply after two', async () => {
+    fakeCodex(okReply('{"summary":"x"}'), good);
+    expect(await run()).toEqual({ status: 'ok', data: reply });
+    expect(calls()).toHaveLength(2);
+    expect(calls()[1]!.stdin).toMatch(/rejected[\s\S]*items/);
+
+    rmSync(join(home, 'calls.jsonl'));
+    fakeCodex(okReply('not json'), okReply('still bad'), good);
+    expect(await run()).toMatchObject({ status: 'bad_reply' });
+    expect(calls()).toHaveLength(2);
+  });
+
+  test.each([
+    ['usage_limit', { lines: [{ type: 'turn.failed', error: { message: '429 rate limit exceeded' } }], code: 1 }, /rate limit/],
+    ['not_signed_in', { stderr: 'Not logged in. Run codex login.', code: 1 }, /codex login/],
+    ['other', { lines: [{ type: 'error', message: 'Server overloaded' }], code: 1 }, /Server overloaded/],
+  ])('does not retry: %s', async (cause, err, reason) => {
+    fakeCodex(err, good);
+    const result = await run();
+    expect(result).toMatchObject({ status: 'unavailable', cause });
+    expect(result).toHaveProperty('reason', expect.stringMatching(reason));
+    expect(calls()).toHaveLength(1);
+  });
+
+  test('stops a call that takes too long', async () => {
+    fakeCodex({ hang: true }, good);
+    expect(await run({ timeoutMs: 1000 })).toMatchObject({ status: 'unavailable', cause: 'timeout' });
+    expect(calls()).toHaveLength(1);
+  });
+
+  test('says when codex is not installed', async () => {
+    vi.stubEnv('PATH', home);
+    const provider = new CodexProvider();
+    expect(await summarizeDay(provider, day())).toMatchObject({ cause: 'not_installed' });
+    expect(provider.calls).toBe(0);
+    expect(await provider.check()).toEqual({
+      status: 'not_installed',
+      fix: expect.stringContaining('@openai/codex'),
+    });
+  });
+
+  test.each([
+    ['ready', 'Logged in using ChatGPT', 0],
+    ['not_signed_in', 'Logged in using an API key', 0],
+    ['not_signed_in', 'Not logged in', 1],
+    ['unknown', 'error: unknown subcommand', 2],
+  ])('check: %s (%s)', async (status, output, code) => {
+    const script = `#!/bin/sh\n[ "$1 $2" = "login status" ] && echo '${output}'\nexit ${code}\n`;
+    writeFileSync(join(home, 'codex'), script, { mode: 0o755 });
+    const provider = new CodexProvider();
+    expect((await provider.check()).status).toBe(status);
+    expect(provider.calls).toBe(0);
+  });
+
+  test('redacts secrets in diagnostics and never leaks raw stdout on failure', async () => {
+    fakeCodex({
+      lines: [{ type: 'debug', secret: 'raw-stdout-transcript' }],
+      stderr: 'failed for jane@example.com with sk-1234567890abcdef1234567890',
+      code: 1,
+    });
+    const result = await run();
+    expect(result).toMatchObject({ status: 'unavailable', cause: 'other' });
+    const reason = 'reason' in result ? result.reason : '';
+    expect(reason).not.toContain('jane@example.com');
+    expect(reason).not.toContain('sk-1234567890');
+    expect(reason).not.toContain('raw-stdout-transcript');
+  });
+});
+
+describe('AntigravityProvider', () => {
+  let home: string;
+
+  beforeEach(() => {
+    home = realpathSync(mkdtempSync(join(tmpdir(), 'evdnt-agy-ai-')));
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('PATH', `${home}:${process.env.PATH}`);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  function fakeAgy(...replies: { lines?: object[]; stderr?: string; code?: number; hang?: boolean }[]) {
+    writeFileSync(join(home, 'replies.json'), JSON.stringify(replies));
+    writeFileSync(
+      join(home, 'agy'),
+      `#!${process.execPath}
+const fs = require('node:fs');
+const log = ${JSON.stringify(join(home, 'calls.jsonl'))};
+const n = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\\n').length : 0;
+const call = { args: process.argv.slice(2), cwd: process.cwd(), env: process.env, stdin: fs.readFileSync(0, 'utf8') };
+fs.appendFileSync(log, JSON.stringify(call) + '\\n');
+const reply = JSON.parse(fs.readFileSync(${JSON.stringify(join(home, 'replies.json'))}, 'utf8'))[n];
+if (reply.hang) setInterval(() => {}, 1000);
+else {
+  for (const line of reply.lines ?? []) console.log(JSON.stringify(line));
+  if (reply.stderr) process.stderr.write(reply.stderr);
+  process.exitCode = reply.code ?? 0;
+}
+`,
+    );
+    chmodSync(join(home, 'agy'), 0o755);
+  }
+  const calls = (): { args: string[]; cwd: string; env: Record<string, string>; stdin: string }[] =>
+    readFileSync(join(home, 'calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const okReply = (response: string) => ({
+    lines: [
+      { event: 'init', conversation_id: 'c1' },
+      { event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS', response } },
+    ],
+  });
+  const good = okReply(JSON.stringify(reply));
+  const run = (options = {}) => summarizeDay(new AntigravityProvider(options), day());
+
+  test('runs agy from ~/.evdnt/ai with stream-json on stdin, denies all tools, and strips API keys', async () => {
+    fakeAgy(good);
+    vi.stubEnv('GEMINI_API_KEY', 'not-for-evdnt');
+    vi.stubEnv('GOOGLE_API_KEY', 'not-for-evdnt');
+    vi.stubEnv('GOOGLE_CLOUD_API_KEY', 'not-for-evdnt');
+    expect(await run()).toEqual({ status: 'ok', data: reply });
+    const [call] = calls();
+    expect(call!.cwd).toBe(join(home, '.evdnt', 'ai'));
+    const sent = JSON.parse(call!.stdin.trim());
+    expect(sent.event).toBe('user');
+    expect(sent.message.content).toContain('You write my work log');
+    expect(sent.message.content).toContain('User: fix the cart total');
+    expect(call!.args).toEqual(
+      expect.arrayContaining([
+        '--input-format',
+        'stream-json',
+        '--output-format',
+        'stream-json',
+        '--disable-slash-commands',
+        '--no-server',
+        '--settings',
+      ]),
+    );
+    const settings = JSON.parse(call!.args[call!.args.indexOf('--settings') + 1]!);
+    expect(settings.permissions.deny).toEqual(
+      expect.arrayContaining(['read_file(*)', 'write_file(*)', 'command(*)', 'mcp(*)']),
+    );
+    expect(call!.env).not.toHaveProperty('GEMINI_API_KEY');
+    expect(call!.env).not.toHaveProperty('GOOGLE_API_KEY');
+    expect(call!.env).not.toHaveProperty('GOOGLE_CLOUD_API_KEY');
+  });
+
+  test('passes --model when configured', async () => {
+    fakeAgy(good);
+    await run({ model: 'gemini-helium' });
+    expect(calls()[0]!.args).toEqual(expect.arrayContaining(['--model', 'gemini-helium']));
+  });
+
+  test('retries once after a bad reply, then gives bad_reply after two', async () => {
+    fakeAgy(okReply('{"summary":"x"}'), good);
+    expect(await run()).toEqual({ status: 'ok', data: reply });
+    expect(calls()).toHaveLength(2);
+    expect(JSON.parse(calls()[1]!.stdin.trim()).message.content).toMatch(/rejected[\s\S]*items/);
+
+    rmSync(join(home, 'calls.jsonl'));
+    fakeAgy(okReply('not json'), okReply('still bad'), good);
+    expect(await run()).toMatchObject({ status: 'bad_reply' });
+    expect(calls()).toHaveLength(2);
+  });
+
+  test.each([
+    ['usage_limit', { lines: [{ event: 'result', result: { status: 'ERROR', error: 'Quota exhausted (429)' } }], code: 1 }, /Quota exhausted/],
+    ['not_signed_in', { lines: [{ event: 'result', result: { status: 'ERROR', error: 'authentication required' } }], code: 1 }, /agy login/],
+    ['other', { lines: [{ event: 'result', result: { status: 'ERROR', error: 'Internal failure' } }], code: 1 }, /Internal failure/],
+  ])('does not retry: %s', async (cause, err, reason) => {
+    fakeAgy(err, good);
+    const result = await run();
+    expect(result).toMatchObject({ status: 'unavailable', cause });
+    expect(result).toHaveProperty('reason', expect.stringMatching(reason));
+    expect(calls()).toHaveLength(1);
+  });
+
+  test('stops a call that takes too long', async () => {
+    fakeAgy({ hang: true }, good);
+    expect(await run({ timeoutMs: 1000 })).toMatchObject({ status: 'unavailable', cause: 'timeout' });
+    expect(calls()).toHaveLength(1);
+  });
+
+  test('says when agy is not installed', async () => {
+    vi.stubEnv('PATH', home);
+    const provider = new AntigravityProvider();
+    expect(await summarizeDay(provider, day())).toMatchObject({ cause: 'not_installed' });
+    expect(provider.calls).toBe(0);
+    expect(await provider.check()).toEqual({
+      status: 'not_installed',
+      fix: expect.stringContaining('antigravity.google'),
+    });
+  });
+
+  test.each([
+    ['ready', 'Signed in as dev@example.com (Google OAuth).', 0],
+    ['not_signed_in', 'Signed in with API key', 0],
+    ['not_signed_in', 'Not signed in.', 1],
+    ['unknown', 'unknown flag', 2],
+  ])('check: %s (%s)', async (status, output, code) => {
+    const script = `#!/bin/sh\n[ "$1 $2" = "login --status" ] && echo '${output}'\nexit ${code}\n`;
+    writeFileSync(join(home, 'agy'), script, { mode: 0o755 });
+    const provider = new AntigravityProvider();
+    expect((await provider.check()).status).toBe(status);
+    expect(provider.calls).toBe(0);
+  });
+
+  test('redacts secrets in diagnostics and never leaks raw stdout on failure', async () => {
+    fakeAgy({
+      lines: [{ event: 'step_update', secret: 'raw-stdout-transcript' }],
+      stderr: 'error for bob@example.com token AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz1234567',
+      code: 1,
+    });
+    const result = await run();
+    expect(result).toMatchObject({ status: 'unavailable', cause: 'other' });
+    const reason = 'reason' in result ? result.reason : '';
+    expect(reason).not.toContain('bob@example.com');
+    expect(reason).not.toContain('AIzaSy');
+    expect(reason).not.toContain('raw-stdout-transcript');
+  });
+});
+
+describe('resolveAiProvider', () => {
+  let home: string;
+
+  beforeEach(() => {
+    home = realpathSync(mkdtempSync(join(tmpdir(), 'evdnt-resolve-')));
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('PATH', home);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  test('honors EVDNT_AI and propagates invalid config unless ignoreConfigError is set', async () => {
+    vi.stubEnv('EVDNT_AI', 'codex');
+    expect((await resolveAiProvider()).name).toBe('Codex CLI');
+    vi.stubEnv('EVDNT_AI', 'antigravity');
+    expect((await resolveAiProvider()).name).toBe('Antigravity');
+
+    vi.stubEnv('EVDNT_AI', 'bogus_provider');
+    await expect(resolveAiProvider()).rejects.toThrow('EVDNT_AI');
+    expect((await resolveAiProvider(undefined, { ignoreConfigError: true })).name).toBe('Claude Code');
+  });
+
+  test('auto-detects the first ready CLI in priority order', async () => {
+    writeFileSync(join(home, 'agy'), '#!/bin/sh\necho "Signed in"\nexit 0\n', { mode: 0o755 });
+    expect((await resolveAiProvider()).name).toBe('Antigravity');
+
+    writeFileSync(join(home, 'codex'), '#!/bin/sh\necho "Logged in using ChatGPT"\nexit 0\n', { mode: 0o755 });
+    expect((await resolveAiProvider()).name).toBe('Codex CLI');
+
+    writeFileSync(join(home, 'claude'), '#!/bin/sh\necho \'{"loggedIn": true}\'\nexit 0\n', { mode: 0o755 });
+    expect((await resolveAiProvider()).name).toBe('Claude Code');
   });
 });

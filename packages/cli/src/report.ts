@@ -1,6 +1,5 @@
 import {
   acquireRunLock,
-  ClaudeCodeProvider,
   draftReport,
   findReport,
   loadPeriodWork,
@@ -10,6 +9,7 @@ import {
   periodName,
   periodStart,
   reportMarkdown,
+  resolveAiProvider,
   saveReport,
   type AiProvider,
   type ReportPeriod,
@@ -25,7 +25,7 @@ import { fail, plural } from './text';
 export async function reportCommand(
   period: ReportPeriod,
   date?: string,
-  provider: AiProvider = new ClaudeCodeProvider(),
+  provider?: AiProvider,
 ): Promise<void> {
   try {
     const today = localDate(new Date());
@@ -43,12 +43,13 @@ export async function reportCommand(
         console.error('! There is new or changed work since this report was written. Regenerate it in the dashboard.');
       }
       if (!saved) {
+        const ai = provider ?? (await resolveAiProvider());
         const start = Date.now();
         const progress = createProgress();
         const release = await acquireRunLock();
         try {
           progress.show(`Writing the report: ${name}`);
-          const result = await draftReport(db, provider, target, today);
+          const result = await draftReport(db, ai, target, today);
           if (result.status !== 'ok') {
             throw new Error(result.status === 'failed' ? result.reason : `There are no entries for ${name}.`);
           }
@@ -57,7 +58,7 @@ export async function reportCommand(
           progress.stop();
           release();
         }
-        console.error(`Wrote the report. ${plural(provider.calls, 'AI call')}, ${duration(Date.now() - start)}.`);
+        console.error(`Wrote the report. ${plural(ai.calls, 'AI call')}, ${duration(Date.now() - start)}.`);
       }
       const report = (await findReport(db, target))!;
       if (periodEnd(target) >= today) console.error(`This ${period} is still in progress.`);

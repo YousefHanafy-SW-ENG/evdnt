@@ -63,7 +63,7 @@ export function createProgram({ showExtras = false } = {}): Command {
   program
     .command('folder')
     .description('Add another session folder')
-    .argument('<path>', 'session folder, such as ~/.claude-work')
+    .argument('<path>', 'session folder, such as ~/.claude-work, ~/.codex, or ~/.gemini/antigravity-cli')
     .argument('<label>', 'account label, such as work')
     .action(addFolderCommand);
   program
