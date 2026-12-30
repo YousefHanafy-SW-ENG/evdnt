@@ -1,6 +1,6 @@
 {
   "name": "evdnt",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Turns each day's AI coding sessions and git commits into a work log",
   "license": "MIT",
   "type": "module",
