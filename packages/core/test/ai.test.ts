@@ -2,12 +2,15 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { loadPrompt } from '../src/ai/prompts';
+import { EVDNT_PROMPT_OPENINGS, isEvdntRequest } from '../src/capture/helpers';
 import {
   AntigravityProvider,
   ClaudeCodeProvider,
   CodexProvider,
   MAX_EXTRACT_BYTES,
-  resolveAiProvider,
+  createAiSetup,
+  findMainAi,
   splitSessions,
   summarizeDay,
   type AiProvider,
@@ -576,11 +579,11 @@ else {
   });
 });
 
-describe('resolveAiProvider', () => {
+describe('findMainAi', () => {
   let home: string;
 
   beforeEach(() => {
-    home = realpathSync(mkdtempSync(join(tmpdir(), 'evdnt-resolve-')));
+    home = realpathSync(mkdtempSync(join(tmpdir(), 'evdnt-main-ai-')));
     vi.stubEnv('HOME', home);
     vi.stubEnv('PATH', home);
   });
@@ -588,36 +591,48 @@ describe('resolveAiProvider', () => {
     vi.unstubAllEnvs();
     rmSync(home, { recursive: true, force: true });
   });
+  const fake = (name: string, body: string) => writeFileSync(join(home, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
 
-  test('honors EVDNT_AI and propagates invalid config unless ignoreConfigError is set', async () => {
-    vi.stubEnv('EVDNT_AI', 'codex');
-    expect((await resolveAiProvider()).name).toBe('Codex CLI');
-    vi.stubEnv('EVDNT_AI', 'antigravity');
-    expect((await resolveAiProvider()).name).toBe('Antigravity');
-
-    vi.stubEnv('EVDNT_AI', 'bogus_provider');
-    await expect(resolveAiProvider()).rejects.toThrow('EVDNT_AI');
-    expect((await resolveAiProvider(undefined, { ignoreConfigError: true })).name).toBe('Claude Code');
+  test('EVDNT_AI or config.json wins', async () => {
+    expect(await findMainAi(['claude_code', 'codex'], { ai: 'codex', aiFrom: 'env' })).toEqual({
+      kind: 'chosen',
+      id: 'codex',
+      from: 'env',
+    });
   });
 
-  test('picks the first installed CLI in table order', async () => {
-    writeFileSync(join(home, 'agy'), '#!/bin/sh\necho "Signed in"\nexit 0\n', { mode: 0o755 });
-    expect((await resolveAiProvider()).name).toBe('Antigravity');
-
-    writeFileSync(join(home, 'codex'), '#!/bin/sh\necho "Logged in using ChatGPT"\nexit 0\n', { mode: 0o755 });
-    expect((await resolveAiProvider()).name).toBe('Codex CLI');
-
-    writeFileSync(join(home, 'claude'), '#!/bin/sh\necho \'{"loggedIn": true}\'\nexit 0\n', { mode: 0o755 });
-    expect((await resolveAiProvider()).name).toBe('Claude Code');
+  test('one installed tool is the main AI without a question', async () => {
+    fake('codex', 'echo "Logged in using ChatGPT"');
+    expect(await findMainAi(['codex'], {})).toEqual({ kind: 'only', id: 'codex' });
+    // Claude Code sessions are there, but Claude Code itself is not installed.
+    expect(await findMainAi(['claude_code', 'codex'], {})).toEqual({ kind: 'only', id: 'codex' });
   });
 
-  test('keeps an installed Claude Code that is not signed in, instead of moving to another tool', async () => {
-    writeFileSync(join(home, 'codex'), '#!/bin/sh\necho "Logged in using ChatGPT"\nexit 0\n', { mode: 0o755 });
-    writeFileSync(join(home, 'claude'), '#!/bin/sh\necho \'{"loggedIn": false}\'\nexit 1\n', { mode: 0o755 });
-    expect((await resolveAiProvider()).name).toBe('Claude Code');
+  test('several installed tools have to be chosen from, even when one is signed out', async () => {
+    fake('codex', 'echo "Logged in using ChatGPT"');
+    fake('claude', 'echo \'{"loggedIn": false}\'; exit 1');
+    expect(await findMainAi(['claude_code', 'codex'], {})).toEqual({ kind: 'ask', options: ['claude_code', 'codex'] });
   });
 
-  test('without any AI CLI it falls back to Claude Code, which then saves stats only', async () => {
-    expect((await resolveAiProvider()).name).toBe('Claude Code');
+  test('without any AI the first tool is used, so the run can say how to install it', async () => {
+    expect(await findMainAi(['codex', 'antigravity'], {})).toEqual({ kind: 'only', id: 'codex' });
+    expect(await findMainAi([], {})).toEqual({ kind: 'only', id: 'claude_code' });
   });
+
+  test('a setup makes each AI once, and only for tools evdnt can write with', () => {
+    const setup = createAiSetup('codex');
+    expect(setup.writer('codex')).toBe(setup.main);
+    expect(setup.writer('claude_code')?.name).toBe('Claude Code');
+    expect(setup.writer('cursor')).toBeUndefined();
+    expect(setup.all().map((ai) => ai.name)).toEqual(['Codex CLI', 'Claude Code']);
+    expect(createAiSetup(undefined, 'Nobody chose.').mainMissing).toBe('Nobody chose.');
+  });
+});
+
+test("the openings evdnt uses to spot its own calls match its prompts", async () => {
+  for (const name of ['day', 'merge', 'commits', 'report']) {
+    const text = await loadPrompt(name);
+    expect(EVDNT_PROMPT_OPENINGS.some((opening) => text.startsWith(opening))).toBe(true);
+    expect(isEvdntRequest(`${text}\n\n<work_data>\nx\n</work_data>`)).toBe(true);
+  }
 });

@@ -1,7 +1,7 @@
 import { readdir, realpath, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { aiFolder, expandHome } from '../home';
-import { buildExtract, isInside, shortenCommand, type ExtractEntry } from './helpers';
+import { buildExtract, isEvdntRequest, isInside, shortenCommand, type ExtractEntry } from './helpers';
 import { readLines, readZstdLines, supportsZstd } from './jsonl';
 import { localDate } from './window';
 import type {
@@ -125,6 +125,9 @@ export class CodexSource implements SessionSource {
         const { cwd, folder } = session.place;
         if (!cwd || ownFolders.some((own) => isInside(own, cwd))) continue;
         if (session.entries.length === 0) continue;
+        // evdnt's own calls are run with --ephemeral and save nothing, but a version that saves
+        // them anyway must not turn them into work.
+        if (session.entries.some((e) => e.kind === 'prompt' && isEvdntRequest(e.text))) continue;
         const entries = [...session.entries].sort((a, b) => a.at - b.at);
         const info: SessionInfo = {
           source: this.tool,

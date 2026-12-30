@@ -30,9 +30,10 @@ export class ReportWriter {
   constructor(
     private readonly db: Database,
     private readonly editor: Editor,
-    private readonly ai: AiProvider,
+    private readonly ai: AiProvider | undefined,
     private readonly lock: () => Promise<() => void>,
     private readonly onError: (message: string) => void,
+    private readonly aiMissing = 'There is no main AI to write reports. Run evdnt in a terminal to choose one.',
   ) {}
 
   async view(query: { period: ReportPeriod; date?: string }): Promise<ReportReply> {
@@ -47,6 +48,7 @@ export class ReportWriter {
   async start(target: ReportTarget, replaceEdits = false): Promise<void> {
     const { items } = await log.getReport(this.db, { period: target.period, date: target.start });
     if (items === 0) throw new ApiError(400, 'bad_request', `There are no entries for ${periodName(target)}.`);
+    if (!this.ai) throw new ApiError(409, 'no_ai', this.aiMissing);
     const report = await findReport(this.db, target);
     if (report?.edited && !replaceEdits) {
       throw new ApiError(409, 'edited', 'This report has your own edits. Confirm that they can be replaced.');
@@ -71,6 +73,7 @@ export class ReportWriter {
     if (this.#isStopped) return 'evdnt was stopped.';
     const release = await this.lock();
     try {
+      if (!this.ai) return this.aiMissing;
       const result = await draftReport(this.db, this.ai, target, localDate(new Date()));
       if (this.#isStopped) return 'evdnt was stopped.';
       if (result.status === 'empty') return 'Its entries are gone.';
@@ -84,7 +87,7 @@ export class ReportWriter {
 
   async stop(): Promise<void> {
     this.#isStopped = true;
-    this.ai.stop?.();
+    this.ai?.stop?.();
     await this.#last;
   }
 }

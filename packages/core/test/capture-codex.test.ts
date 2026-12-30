@@ -132,6 +132,23 @@ test('the same prompt sent twice within seconds counts twice', async () => {
   expect(projects[0]!.sessions[0]!.promptCount).toBe(2);
 });
 
+test("evdnt's own calls are never read as work, even if Codex saved them", async () => {
+  const row = (type: string, payload: object) => JSON.stringify({ timestamp: '2026-03-02T16:00:00.000Z', type, payload });
+  writeFileSync(
+    rollout('rollout-own.jsonl'),
+    [
+      row('session_meta', { id: 'codex-own', cwd: '/work/bakery-site', history_mode: 'paginated' }),
+      row('event_msg', {
+        type: 'item_completed',
+        item: { type: 'UserMessage', id: 'u1', content: [{ type: 'text', text: 'You keep my work log tidy. Two lists.\n<work_data>\n</work_data>' }] },
+      }),
+    ].join('\n') + '\n',
+  );
+  const capture = await captureSessions([source()], day1);
+  expect(capture.projects).toEqual([]);
+  expect(capture.unreadable).toEqual([]);
+});
+
 test('reads the bundled codex-session.jsonl sample', async () => {
   copyFixture(join(fixtures, 'codex-session.jsonl'), rollout('rollout-sample.jsonl', '.codex', '2026/12/23'));
   const window = { start: new Date('2026-12-22T00:00:00Z'), end: new Date('2026-12-24T00:00:00Z') };

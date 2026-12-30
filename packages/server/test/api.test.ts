@@ -75,6 +75,18 @@ test('the Timeline gets one month with its strip, days, filter and totals', asyn
   expect(await get('/status')).toMatchObject({ lastRunAt: '2026-12-09T10:00:00.000Z', unfinishedDays: 1 });
 });
 
+test('the Timeline lists the entries of every tool together, each with its tool', async () => {
+  const { db } = database;
+  await db.update(workItems).set({ tool: 'claude_code' }).where(eq(workItems.title, 'Cart'));
+  await db.update(workItems).set({ tool: 'codex' }).where(eq(workItems.title, 'Login'));
+  const body = await get('/days');
+  expect(body.days[2].items.map((i: { title: string; tool: string | null }) => [i.title, i.tool]).sort()).toEqual([
+    ['Cart', 'claude_code'],
+    ['Login', 'codex'],
+  ]);
+  expect((await call('GET', '/days?tool=codex')).status).toBe(400);
+});
+
 test('an empty log gives empty replies', async () => {
   const { db } = database;
   await db.delete(workItems);

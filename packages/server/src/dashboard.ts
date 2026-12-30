@@ -11,7 +11,8 @@ export interface DashboardOptions {
   databaseFile?: string;
   webFolder: string;
   /** See `ServerOptions`. */
-  ai: AiProvider;
+  ai?: AiProvider;
+  aiMissing?: string;
   /** Shows a line to the user. */
   print?: (line: string) => void;
   lock?: () => Promise<() => void>;
@@ -23,7 +24,7 @@ export interface DashboardOptions {
 
 /** Shows the dashboard in the browser until Ctrl+C, or opens the one that already runs. */
 export async function runDashboard(options: DashboardOptions): Promise<void> {
-  const { databaseFile, webFolder, ai, lock, port: firstPort = FIRST_PORT } = options;
+  const { databaseFile, webFolder, ai, aiMissing, lock, port: firstPort = FIRST_PORT } = options;
   const { openBrowser = openInBrowser, untilStopped = untilInterrupted, print = console.log } = options;
   const db = await openDatabase(databaseFile);
   try {
@@ -38,7 +39,7 @@ export async function runDashboard(options: DashboardOptions): Promise<void> {
         return;
       }
       const onError = (message: string) => console.error(`! ${message}`);
-      const server = await startServer({ db, webFolder, ai, lock, databaseId: id, port, onError }).catch(
+      const server = await startServer({ db, webFolder, ai, aiMissing, lock, databaseId: id, port, onError }).catch(
         (error: NodeJS.ErrnoException) => {
           // Taken since the check.
           if (error.code === 'EADDRINUSE') return undefined;

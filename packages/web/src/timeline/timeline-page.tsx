@@ -43,7 +43,7 @@ export function TimelinePage() {
     return (
       <EmptyState title="Nothing logged yet">
         <p>
-          Use Claude Code on a project, then run <code className="text-foreground">evdnt</code> in your terminal at
+          Use Claude Code, Codex CLI or Antigravity on a project, then run <code className="text-foreground">evdnt</code> in your terminal at
           the end of the day. Your work shows up here.
         </p>
         <AddingOlder />

@@ -2,7 +2,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { aiFolder, expandHome } from '../home';
-import { buildExtract, isInside, listDir, shortenCommand, type ExtractEntry } from './helpers';
+import { buildExtract, isEvdntRequest, isInside, listDir, shortenCommand, type ExtractEntry } from './helpers';
 import { readLines } from './jsonl';
 import { localDate } from './window';
 import type {
@@ -51,6 +51,8 @@ interface Place {
 interface Session {
   id: string;
   place: Place;
+  /** One of evdnt's own AI calls. */
+  isOwn?: boolean;
   entries: ExtractEntry[];
   start: number;
   end: number;
@@ -136,6 +138,9 @@ export class AntigravitySource implements SessionSource {
       const result: SessionInfo[] = [];
       for (const session of list.values()) {
         if (session.entries.length === 0) continue;
+        // evdnt's own calls, which can have no project folder at all. Checked first, so they are
+        // never reported as unreadable either.
+        if (session.isOwn) continue;
         const { cwd, folder, hasMetadata, paths } = session.place;
         if (!cwd) {
           // A conversation recorded in conversation_summaries.db with empty workspace_uris is a
@@ -368,6 +373,11 @@ async function readAntigravityTranscript(
     session.rawBytes += Buffer.byteLength(line) + 1;
 
     const entries = readRow(row, at);
+    // Any kind of input counts here, because a call made through stream-json may not be marked as
+    // typed by the user.
+    if (row.type === 'USER_INPUT' && typeof row.content === 'string' && isEvdntRequest(cleanUserInput(row.content))) {
+      session.isOwn = true;
+    }
     if (entries.length > 0) {
       session.entries.push(...entries);
       session.start = Math.min(session.start, at);

@@ -12,10 +12,15 @@ export const metaKeys = {
   history: (machine: string) => `history:${machine}`,
   /** Set while a run writes older days and months, see `OlderWork`. */
   olderWork: (machine: string) => `older_work:${machine}`,
-  /** Hash of the work a finished project day was written from. */
-  saved: (date: string, projectId: string) => `saved:${date}:${projectId}`,
-  /** Why a project day has no up-to-date text yet. */
-  unfinished: (date: string, projectId: string) => `unfinished:${date}:${projectId}`,
+  /**
+   * Hash of the work one part of a project day was written from. A part is the sessions of one AI
+   * tool, or `commits` for a day with commits only. Logs from before parts have no `:part`.
+   */
+  saved: (date: string, projectId: string, part?: string) => dayKey('saved', date, projectId, part),
+  /** Why one part of a project day has no up-to-date text yet. Older logs have no `:part`. */
+  unfinished: (date: string, projectId: string, part?: string) => dayKey('unfinished', date, projectId, part),
+  /** The summary one part of a project day was written with, see `days.summaryMd`. */
+  partSummary: (date: string, projectId: string, part: string) => dayKey('part_summary', date, projectId, part),
   /** Which project a repo's folder belongs to, and the address the repo had there, as JSON. */
   repoFolder: (root: string) => `repo_folder:${root}`,
   /** The project that had this address before. */
@@ -23,6 +28,16 @@ export const metaKeys = {
   /** The text of a work item before the last day that was merged into it. */
   beforeMerge: (projectId: string, itemId: string) => `before_merge:${projectId}:${itemId}`,
 };
+
+function dayKey(kind: string, date: string, projectId: string, part?: string) {
+  return part ? `${kind}:${date}:${projectId}:${part}` : `${kind}:${date}:${projectId}`;
+}
+
+/** The date, project and part in a `saved:`, `unfinished:` or `part_summary:` key. */
+export function readDayKey(key: string): { date: string; projectId: string; part?: string } {
+  const [, date = '', projectId = '', part] = key.split(':');
+  return { date, projectId, part };
+}
 
 export async function getMeta(db: Reader, key: string): Promise<string | undefined> {
   const [row] = await db.select().from(meta).where(eq(meta.key, key));

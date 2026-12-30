@@ -27,6 +27,7 @@ const story = (id: string, project: typeof shop, skills: string[], more: Partial
   usedInInterview: false,
   hidden: false,
   fromCommits: false,
+  tool: null,
   editedFields: [],
   firstDate: '2026-12-02',
   lastDate: '2026-12-02',

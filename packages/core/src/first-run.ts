@@ -16,7 +16,7 @@ import { indexOfFolder, readConfig } from './config';
 import { groupByMonth, HISTORY_DAYS } from './daily/history';
 import { commitKey, sessionKey } from './daily/inputs';
 import { savedMachineName } from './daily/machine';
-import { getMeta, listMeta, metaKeys } from './daily/meta';
+import { getMeta, listMeta, metaKeys, readDayKey } from './daily/meta';
 import { listKnownRepos, ProjectLocator, type Place } from './daily/projects';
 import { FIRST_RUN_DAYS, MERGE_DAYS } from './daily/run';
 import { connectDatabase, defaultDatabaseFile } from './db/client';
@@ -198,8 +198,14 @@ async function readKnown(folders: SourceFolder[]): Promise<Known> {
   try {
     const tables = await db.$client.execute("select name from sqlite_master where type = 'table' and name = 'meta'");
     if (tables.rows.length === 0) return empty;
+    // By `date:projectId`. A day counts as unfinished while one of its parts is.
     const keysOf = async (prefix: string) =>
-      new Set([...(await listMeta(db, prefix)).keys()].map((key) => key.slice(prefix.length)));
+      new Set(
+        [...(await listMeta(db, prefix)).keys()].map((key) => {
+          const { date, projectId } = readDayKey(key);
+          return `${date}:${projectId}`;
+        }),
+      );
     const unfinished = await keysOf('unfinished:');
     const finished = await keysOf('saved:');
     for (const key of unfinished) finished.delete(key);

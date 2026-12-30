@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, realpathSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createClient } from '@libsql/client/sqlite3';
@@ -32,6 +32,7 @@ export async function openDatabase(file = defaultDatabaseFile()) {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const db = connectDatabase(file);
   try {
+    await backUpBeforeMigrating(db, file);
     await migrate(db, { migrationsFolder });
     return db;
   } catch (error) {
@@ -41,3 +42,27 @@ export async function openDatabase(file = defaultDatabaseFile()) {
 }
 
 export type Database = Awaited<ReturnType<typeof openDatabase>>;
+
+/**
+ * Before a migration changes a database that already has a log, a full copy is saved next to it as
+ * `evdnt.db.before-<migration>.bak`. An existing copy for the same migration is kept as it is.
+ */
+export async function backUpBeforeMigrating(db: ReturnType<typeof connectDatabase>, file: string) {
+  if (!existsSync(file) || statSync(file).size === 0) return undefined;
+  const tables = await db.$client.execute(
+    "select name from sqlite_master where type = 'table' and name = '__drizzle_migrations'",
+  );
+  if (tables.rows.length === 0) return undefined;
+  const applied = await db.$client.execute('select count(*) as count from __drizzle_migrations');
+  const count = Number(applied.rows[0]?.count ?? 0);
+  const journal = JSON.parse(readFileSync(join(migrationsFolder, 'meta', '_journal.json'), 'utf8')) as {
+    entries: { tag: string }[];
+  };
+  const next = journal.entries[count];
+  if (count === 0 || !next) return undefined;
+  const backup = `${file}.before-${next.tag}.bak`;
+  if (existsSync(backup)) return backup;
+  await db.$client.execute({ sql: 'VACUUM INTO ?', args: [backup] });
+  chmodSync(backup, 0o600);
+  return backup;
+}

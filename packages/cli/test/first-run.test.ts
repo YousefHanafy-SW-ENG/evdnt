@@ -222,7 +222,9 @@ test('doctor exits with 1 only for a problem', async () => {
   ai.status = { status: 'not_signed_in', fix: 'Sign in.' };
   await doctorCommand(ai);
   expect(process.exitCode).toBe(1);
-  expect(out).toContain('PROBLEM  AI: mock is not signed in. Sign in.');
+  expect(out).toContain(
+    'PROBLEM  AI tools: Claude Code: reads its sessions, but cannot write their entries, because it is not signed in. Its sessions are saved and wait. Sign in.',
+  );
 });
 
 test('a later run names an experimental AI that writes the summaries, and the dashboard gets that same AI', async () => {
@@ -230,7 +232,7 @@ test('a later run names an experimental AI that writes the summaries, and the da
   out = [];
   const codex = Object.assign(mockAi(), { name: 'Codex CLI' });
   const shown: string[] = [];
-  await runEvdnt({}, codex, user(), async (_print, used) => void shown.push(used.name));
+  await runEvdnt({}, codex, user(), async (_print, used) => void shown.push(used.main!.name));
   expect(out[0]).toBe(
     'Summaries are written by Codex CLI. Codex CLI support is experimental. Report problems at https://github.com/YousefHanafy-SW-ENG/evdnt/issues',
   );

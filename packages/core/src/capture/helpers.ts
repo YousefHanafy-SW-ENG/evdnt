@@ -10,6 +10,23 @@ export interface ExtractEntry {
 
 const MAX_COMMAND_LENGTH = 500;
 
+/** How each of evdnt's own prompts in `packages/core/prompts` begins. A test keeps them in step. */
+export const EVDNT_PROMPT_OPENINGS = [
+  'You write my work log.',
+  'You keep my work log tidy.',
+  'You fill a gap in my work log.',
+  'You write my report about one week, month or year of my work.',
+];
+
+/**
+ * Whether a prompt is one of evdnt's own AI calls: one of its prompts, followed by its data. These
+ * are never the user's work, also when the tool saved no project folder for them.
+ */
+export function isEvdntRequest(prompt: string): boolean {
+  const text = prompt.trimStart();
+  return EVDNT_PROMPT_OPENINGS.some((opening) => text.startsWith(opening)) && text.includes('<work_data>');
+}
+
 export async function listDir(folder: string, unreadable: string[]): Promise<string[]> {
   try {
     return (await readdir(folder)).sort();

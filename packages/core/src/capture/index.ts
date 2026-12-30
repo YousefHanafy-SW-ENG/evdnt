@@ -25,7 +25,9 @@ export const TOOL_NAMES: Record<SessionTool, string> = {
   cursor: 'Cursor',
 };
 
-export const SUPPORTED_CAPTURE_TOOLS = new Set<SessionTool>(['claude_code', 'codex', 'antigravity']);
+/** The tools evdnt reads, in the order of the provider table in docs/plan.md. */
+export const TOOL_ORDER = ['claude_code', 'codex', 'antigravity'] as const satisfies readonly SessionTool[];
+export const SUPPORTED_CAPTURE_TOOLS = new Set<SessionTool>(TOOL_ORDER);
 export const EXPERIMENTAL_TOOLS = new Set<SessionTool>(['codex', 'antigravity', 'gemini_cli', 'cursor']);
 export const ISSUES_URL = 'https://github.com/YousefHanafy-SW-ENG/evdnt/issues';
 

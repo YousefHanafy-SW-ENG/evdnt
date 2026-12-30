@@ -1,5 +1,13 @@
 import { eq } from 'drizzle-orm';
-import { matchItems, summarizeDay, type AiProvider, type FailureCause, type SummaryResult } from '../ai/index';
+import {
+  matchItems,
+  singleAi,
+  summarizeDay,
+  type AiProvider,
+  type AiSetup,
+  type FailureCause,
+  type SummaryResult,
+} from '../ai/index';
 import {
   addDays,
   captureDays,
@@ -33,11 +41,11 @@ import {
   type CommitMonth,
   type History,
 } from './history';
-import { commitKey, findChangedDays, type DayInput, type SessionOfDay } from './inputs';
+import { commitKey, findChangedDays, type DayInput, type DayPart, type SessionOfDay } from './inputs';
 import { isTouched, itemsBeforeDay, toText } from './items';
 import { acquireRunLock } from './lock';
 import { machineName } from './machine';
-import { getMeta, listMeta, metaKeys, setMeta } from './meta';
+import { getMeta, listMeta, metaKeys, readDayKey, setMeta } from './meta';
 import { writeDueReports, type ReportEvent } from '../reports/due';
 import { ProjectFinder } from './projects';
 import { oneLine, reasonOf } from './reason';
@@ -53,8 +61,20 @@ const WAITING = 'evdnt writes the newest days first and has not reached this one
 export type DailyEvent =
   | { type: 'progress'; text: string }
   | { type: 'warning'; text: string }
-  /** One project day was saved. `unfinished` says why it has no new text. */
-  | { type: 'day'; date: string; project: string; items: SavedItem[]; unfinished?: string }
+  /**
+   * One part of a project day was saved. `unfinished` says why it has no new text. `tool` names the
+   * tool whose sessions it is, and is not set for a day with commits only. `waiting` is set when its
+   * AI had stopped before, which a warning has said once already.
+   */
+  | {
+      type: 'day';
+      date: string;
+      project: string;
+      items: SavedItem[];
+      unfinished?: string;
+      tool?: string;
+      waiting?: boolean;
+    }
   /** One month of a project was written from its commits. `unfinished` says why not. */
   | { type: 'month'; month: string; project: string; items: SavedItem[]; unfinished?: string }
   /** The newest week is saved, and the run goes on with older days. */
@@ -62,7 +82,10 @@ export type DailyEvent =
   | ReportEvent;
 
 export interface DailyOptions {
-  provider: AiProvider;
+  /** Which AI writes what. */
+  setup?: AiSetup;
+  /** One AI for everything, as in tests. Used when `setup` is not given. */
+  provider?: AiProvider;
   /** Covers this many past days, today included, instead of the days since the last run. */
   days?: number;
   /** The answer to how far back the log should go, in days. Remembered, and only used once. */
@@ -79,8 +102,10 @@ export interface DailyResult {
   waiting: number;
   /** Reports written in this run. */
   reports: number;
-  /** Why the AI could not be asked at all, or not anymore. */
+  /** Why no AI could be asked at all, or not anymore. Not set while another AI could still write. */
   aiProblem?: FailureCause;
+  /** Each AI that stopped in this run, with why. */
+  stopped: { name: string; reason: string; cause: FailureCause }[];
 }
 
 /** Everything plain `evdnt` does, up to opening the dashboard. */
@@ -104,7 +129,10 @@ export async function runDaily(options: DailyOptions): Promise<DailyResult> {
 type RunOptions = DailyOptions & Config & { machine: string };
 
 async function run(db: Database, options: RunOptions): Promise<DailyResult> {
-  const { provider, machine, onEvent = () => {} } = options;
+  const { machine, onEvent = () => {} } = options;
+  const setup = options.setup ?? (options.provider ? singleAi(options.provider) : undefined);
+  if (!setup) throw new Error('runDaily needs an AI setup.');
+  const writerOf = (part: DayPart) => (part === 'commits' ? setup.main : setup.writer(part));
   const startedAt = new Date();
   const today = localDate(startedAt);
   const progress = (text: string) => onEvent({ type: 'progress', text });
@@ -239,9 +267,10 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
   const months: CommitMonth[] = [];
   if (oldStart) {
     const logged = new Set([
-      ...[...(await listMeta(db, 'saved:')).keys(), ...(await listMeta(db, 'unfinished:')).keys()].map((key) =>
-        key.slice(key.indexOf(':') + 1),
-      ),
+      ...[...(await listMeta(db, 'saved:')).keys(), ...(await listMeta(db, 'unfinished:')).keys()].map((key) => {
+        const { date, projectId } = readDayKey(key);
+        return `${date}:${projectId}`;
+      }),
       ...old.map(({ date, project }) => `${date}:${project.id}`),
     ]);
     for (const [projectId, list] of commitsByProject) {
@@ -258,29 +287,54 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
     ...months.map((month) => ({ date: `${month.month}-00`, month })),
   ].sort((a, b) => b.date.localeCompare(a.date));
 
-  const result: DailyResult = { finished: 0, unfinished: 0, months: 0, waiting: 0, reports: 0 };
-  /** Set when asking the AI again is pointless in this run. */
-  let stopped: string | undefined;
+  const result: DailyResult = { finished: 0, unfinished: 0, months: 0, waiting: 0, reports: 0, stopped: [] };
+  /** For each AI that stopped, why. Asking it again is pointless in this run; the others go on. */
+  const stoppedAis = new Map<AiProvider, string>();
+  const usedAis = new Set<AiProvider>();
   const total = recent.length + older.length;
   let position = 0;
   const stepOf = (name: string, when: string) => `${name}, ${when} (${++position} of ${total})`;
-  const stopFor = (reason: string, cause: FailureCause) => {
-    stopped = reason;
-    result.aiProblem = cause;
+  const stopFor = (ai: AiProvider, reason: string, cause: FailureCause) => {
+    stoppedAis.set(ai, reason);
+    result.stopped.push({ name: ai.name, reason, cause });
+    warn(`${ai.name} stopped: ${reason} What it writes waits for the next run; the other AI tools go on.`);
   };
+  /** Why this part cannot be written in this run, if so. */
+  const blockerOf = (part: DayPart): { reason: string; waiting?: boolean } | undefined => {
+    const ai = writerOf(part);
+    if (!ai) {
+      if (part === 'commits') return { reason: setup.mainMissing ?? 'There is no main AI.' };
+      return { reason: `evdnt cannot write with ${TOOL_NAMES[part]} yet.` };
+    }
+    const reason = stoppedAis.get(ai);
+    return reason ? { reason, waiting: true } : undefined;
+  };
+  if (setup.mainMissing) {
+    warn(`${setup.mainMissing} Reports, months from commits and days with only commits wait until then.`);
+  }
   const runDay = async (input: DayInput) => {
-    const { project, date } = input;
-    const day = { type: 'day', date, project: project.name } as const;
+    const { project, date, part } = input;
+    const day = {
+      type: 'day',
+      date,
+      project: project.name,
+      ...(part === 'commits' ? {} : { tool: TOOL_NAMES[part] }),
+    } as const;
     const step = stepOf(project.name, date);
     try {
-      const written = stopped
-        ? { unfinished: stopped }
-        : await writeText(db, provider, input, (what) => progress(`${step}: ${what}`));
-      if ('stop' in written && written.stop) stopFor(written.unfinished, written.stop);
+      const blocker = blockerOf(part);
+      const ai = writerOf(part);
+      if (ai && !blocker) usedAis.add(ai);
+      const written: Written = blocker
+        ? { unfinished: blocker.reason }
+        : await writeText(db, ai!, input, (what) => progress(`${step}: ${what}`));
+      if ('stop' in written && written.stop) stopFor(ai!, written.unfinished, written.stop);
       const items = await saveDay(db, input, written, machine);
       if ('unfinished' in written) {
         result.unfinished++;
-        onEvent({ ...day, items: [], unfinished: written.unfinished });
+        // The warning of the AI that stopped is the one line about it.
+        const isWaiting = blocker?.waiting || ('stop' in written && written.stop !== undefined);
+        onEvent({ ...day, items: [], unfinished: written.unfinished, ...(isWaiting ? { waiting: true } : {}) });
       } else {
         result.finished++;
         if (input.sessions.length + input.commits.length > 0) onEvent({ ...day, items });
@@ -288,7 +342,7 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
     } catch (error) {
       // Nothing of this day was saved. If even the mark cannot be saved, the database is gone.
       const reason = reasonOf(error);
-      await setMeta(db, metaKeys.unfinished(date, project.id), reason);
+      await setMeta(db, metaKeys.unfinished(date, project.id, part), reason);
       result.unfinished++;
       onEvent({ ...day, items: [], unfinished: reason });
     }
@@ -298,8 +352,12 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
     const event = { type: 'month', month: month.month, project: month.project.name } as const;
     progress(`${stepOf(month.project.name, month.month)}: writing from commits`);
     let unfinished: string;
+    const main = setup.main;
     try {
-      const reply = await writeMonth(db, provider, month);
+      const blocker = blockerOf('commits');
+      if (blocker || !main) throw new Error(blocker?.reason ?? 'There is no main AI.');
+      usedAis.add(main);
+      const reply = await writeMonth(db, main, month);
       if (reply.status === 'ok') {
         const items = await saveMonth(db, month, reply.data);
         result.months++;
@@ -308,7 +366,7 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
       }
       const failure = failed(reply);
       unfinished = failure.unfinished;
-      if (failure.stop) stopFor(unfinished, failure.stop);
+      if (failure.stop) stopFor(main, unfinished, failure.stop);
     } catch (error) {
       unfinished = reasonOf(error);
     }
@@ -339,9 +397,11 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
   }
   const writeReports = async (waitingSince?: string) => {
     // After the days, because reports are made from them.
-    if (stopped) return;
+    const main = setup.main;
+    if (!main || stoppedAis.has(main)) return;
     const due = { today, isComplete: !isIncomplete, waitingSince, onEvent };
-    result.reports += await writeDueReports(db, provider, due);
+    usedAis.add(main);
+    result.reports += await writeDueReports(db, main, due);
   };
   // Someone who stops the older days every evening still gets the reports of newer weeks.
   const lastDays = older.map(({ date, month }) => (month ? `${month.month}-31` : date)).sort();
@@ -352,24 +412,29 @@ async function run(db: Database, options: RunOptions): Promise<DailyResult> {
   const readyBefore = anyItem || lastDays.length === 0 ? recentStart : addDays(lastDays.at(-1)!, -6);
   let isReady = false;
   for (const { date, input, month } of older) {
+    const blocker = blockerOf(input ? input.part : 'commits');
     // The open dashboard shows this, and looks for new entries while it is there.
-    if (!stopped) await markOlderWork(db, machine);
-    if (!isReady && !stopped && date < readyBefore) {
+    if (!blocker) await markOlderWork(db, machine);
+    if (!isReady && !blocker && date < readyBefore) {
       isReady = true;
       onEvent({ type: 'ready' });
     }
-    if (stopped && !input) {
+    if (blocker && !input) {
       result.waiting++;
       areMonthsDone = false;
-    } else if (stopped && input?.isBackfill) {
+    } else if (blocker && input?.isBackfill) {
       // Its sessions are saved already. One line for all of these is enough.
       result.waiting++;
-      await setMeta(db, metaKeys.unfinished(input.date, input.project.id), stopped);
+      await setMeta(db, metaKeys.unfinished(input.date, input.project.id, input.part), blocker.reason);
     } else if (input) await runDay(input);
     else await runMonth(month);
   }
   await clearOlderWork(db, machine);
   await writeReports();
+
+  // Only when no AI that was asked could go on: then the run saved stats only.
+  const lastStop = result.stopped.at(-1);
+  if (lastStop && [...usedAis].every((used) => stoppedAis.has(used))) result.aiProblem = lastStop.cause;
 
   const isAllRead = !isIncomplete && areMonthsDone && oldStart !== undefined;
   if (history && !history.isDone && isAllRead && oldStart <= history.from) {
@@ -450,7 +515,7 @@ async function writeText(
   if (summary.status !== 'ok') return failed(summary);
   const { items } = summary.data;
 
-  const { kept } = await itemsBeforeDay(db, project.id, date);
+  const { kept } = await itemsBeforeDay(db, project.id, date, input.part);
   // New work that is added to a hidden entry would be hidden too, and nobody would notice.
   const recent = kept.filter(
     (item) =>

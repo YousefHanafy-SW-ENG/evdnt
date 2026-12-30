@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { and, eq, gte, lt } from 'drizzle-orm';
-import { dayWindow, type CapturedSession } from '../capture/index';
+import { dayWindow, TOOL_ORDER, type CapturedSession, type SessionTool } from '../capture/index';
 import type { Database } from '../db/client';
 import { commits, sessions } from '../db/schema';
 import type { Commit } from '../git/index';
-import { getMeta, listMeta, metaKeys } from './meta';
+import { getMeta, listMeta, metaKeys, readDayKey, type Reader } from './meta';
 import type { Project } from './projects';
 import { parseParts } from './session-parts';
 
@@ -15,10 +15,17 @@ export interface SessionOfDay {
   text: string;
 }
 
-/** Everything known about one project's work on one day. */
+/**
+ * Which AI writes a part of a project day: the sessions of one tool go only to that tool's own AI,
+ * and a day with commits only goes to the main AI.
+ */
+export type DayPart = SessionTool | 'commits';
+
+/** Everything known about one part of one project's work on one day. */
 export interface DayInput {
   project: Pick<Project, 'id' | 'name'>;
   date: string;
+  part: DayPart;
   /** Read from this laptop now, to be saved. Commit messages are redacted. */
   captured: SessionOfDay[];
   newCommits: Commit[];
@@ -57,17 +64,20 @@ export async function findChangedDays(
   visible: Map<string, Project>,
 ): Promise<DayInput[]> {
   const { start, end } = dayWindow(date);
-  const groups = new Map<string, Omit<DayInput, 'hasLost' | 'hash' | 'savedHash' | 'isUnfinished'>>();
-  const group = (projectId: string) => {
+  type Group = Omit<DayInput, 'hasLost' | 'hash' | 'savedHash' | 'isUnfinished'>;
+  const groups = new Map<string, Group>();
+  const keyOf = (projectId: string, part: DayPart) => `${projectId}:${part}`;
+  const group = (projectId: string, part: DayPart) => {
     const project = visible.get(projectId);
     if (!project) return undefined;
-    let found = groups.get(projectId);
+    let found = groups.get(keyOf(projectId, part));
     if (!found) {
-      found = { project, date, captured: [], newCommits: [], sessions: [], commits: [] };
-      groups.set(projectId, found);
+      found = { project, date, part, captured: [], newCommits: [], sessions: [], commits: [] };
+      groups.set(keyOf(projectId, part), found);
     }
     return found;
   };
+  const partsOf = (projectId: string) => [...groups.values()].filter((g) => g.project.id === projectId);
 
   const losing = new Set<string>();
   const now = new Map(captured.map((c) => [sessionKey(c.session), c]));
@@ -89,14 +99,14 @@ export async function findChangedDays(
     const current = now.get(key);
     if (!current) {
       const startedAt = new Date(part.startedAt);
-      group(part.projectId)?.sessions.push({ key, startedAt, text: part.text });
+      group(part.projectId, row.source)?.sessions.push({ key, startedAt, text: part.text });
     } else if (current.project.id !== part.projectId) {
-      group(part.projectId);
-      losing.add(part.projectId);
+      group(part.projectId, row.source);
+      losing.add(keyOf(part.projectId, row.source));
     }
   }
   for (const item of captured) {
-    const found = group(item.project.id);
+    const found = group(item.project.id, item.session.source);
     found?.captured.push(item);
     found?.sessions.push({
       key: sessionKey(item.session),
@@ -104,15 +114,26 @@ export async function findChangedDays(
       text: item.text,
     });
   }
+  // Commits belong to no tool. They go with the first tool of the day in the order of TOOL_ORDER,
+  // so a day of one tool is written as before, or to the main AI on a day without sessions.
+  const commitPart = (projectId: string): DayPart => {
+    const tools = partsOf(projectId).map((g) => g.part);
+    return TOOL_ORDER.find((tool) => tools.includes(tool)) ?? 'commits';
+  };
   for (const [projectId, list] of commitsByProject) {
-    if (list.some((c) => c.committedAt >= start && c.committedAt < end)) group(projectId);
+    if (list.some((c) => c.committedAt >= start && c.committedAt < end)) group(projectId, commitPart(projectId));
   }
   for (const key of (await listMeta(db, metaKeys.unfinished(date, ''))).keys()) {
-    group(key.slice(metaKeys.unfinished(date, '').length));
+    const { projectId, part } = readDayKey(key);
+    if (part) group(projectId, part as DayPart);
+    // A mark from before parts: the day is written again, in parts.
+    else if (partsOf(projectId).length === 0) group(projectId, 'commits');
   }
 
   const changed: DayInput[] = [];
-  for (const [projectId, input] of groups) {
+  for (const [key, input] of groups) {
+    const projectId = input.project.id;
+    const ownsCommits = input.part === commitPart(projectId);
     const savedCommits = await db
       .select()
       .from(commits)
@@ -131,21 +152,30 @@ export async function findChangedDays(
       input.commits.push(commit);
       return true;
     };
-    savedCommits.forEach(addCommit);
-    for (const commit of commitsByProject.get(projectId) ?? []) {
-      if (commit.committedAt < start || commit.committedAt >= end) continue;
-      if (addCommit(commit)) input.newCommits.push(commit);
+    if (ownsCommits) {
+      savedCommits.forEach(addCommit);
+      for (const commit of commitsByProject.get(projectId) ?? []) {
+        if (commit.committedAt < start || commit.committedAt >= end) continue;
+        if (addCommit(commit)) input.newCommits.push(commit);
+      }
     }
 
     const hash = hashOf(input);
-    const savedHash = await getMeta(db, metaKeys.saved(date, projectId));
-    const isUnfinished = (await getMeta(db, metaKeys.unfinished(date, projectId))) !== undefined;
+    const savedHash = await savedHashOf(db, date, projectId, input.part);
+    const isUnfinished =
+      (await getMeta(db, metaKeys.unfinished(date, projectId, input.part))) !== undefined ||
+      (await getMeta(db, metaKeys.unfinished(date, projectId))) !== undefined;
     if (hash !== savedHash || isUnfinished) {
-      changed.push({ ...input, hasLost: losing.has(projectId), hash, savedHash, isUnfinished });
+      changed.push({ ...input, hasLost: losing.has(key), hash, savedHash, isUnfinished });
     }
   }
   const order = (input: DayInput) => (input.hasLost ? 0 : 1);
   return changed.sort((a, b) => order(a) - order(b));
+}
+
+/** The hash a part was last finished with. A log from before parts has one for the whole day. */
+export async function savedHashOf(db: Reader, date: string, projectId: string, part: DayPart) {
+  return (await getMeta(db, metaKeys.saved(date, projectId, part))) ?? (await getMeta(db, metaKeys.saved(date, projectId)));
 }
 
 function hashOf({ sessions, commits }: Pick<DayInput, 'sessions' | 'commits'>): string {

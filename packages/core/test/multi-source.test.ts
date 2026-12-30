@@ -22,7 +22,7 @@ afterEach(() => {
   home.remove();
 });
 
-test('runDaily captures Claude Code, Codex CLI and Antigravity sessions into one project day', async () => {
+test('runDaily captures Claude Code, Codex CLI and Antigravity sessions, each written by its own AI', async () => {
   const repoDir = join(home.home, 'shop');
   mkdirSync(repoDir, { recursive: true });
 
@@ -97,12 +97,25 @@ test('runDaily captures Claude Code, Codex CLI and Antigravity sessions into one
     agyDb.close();
   }
 
-  const result = await runDaily({ provider: ai });
-  expect(result.finished).toBe(1);
+  const codex = mockAi();
+  const agy = mockAi();
+  const writers = { claude_code: ai, codex, antigravity: agy } as const;
+  const setup = {
+    writer: (tool: string) => writers[tool as keyof typeof writers],
+    main: ai,
+    all: () => [ai, codex, agy],
+  };
+  const result = await runDaily({ setup });
+  expect(result.finished).toBe(3);
   expect(ai.dayInputs).toHaveLength(1);
   expect(ai.dayInputs[0]).toContain('Add checkout validation');
-  expect(ai.dayInputs[0]).toContain('Write checkout unit tests');
-  expect(ai.dayInputs[0]).toContain('Refactor tax calculation helper');
+  expect(ai.dayInputs[0]).not.toContain('Write checkout unit tests');
+  expect(codex.dayInputs).toHaveLength(1);
+  expect(codex.dayInputs[0]).toContain('Write checkout unit tests');
+  expect(codex.dayInputs[0]).not.toContain('Add checkout validation');
+  expect(agy.dayInputs).toHaveLength(1);
+  expect(agy.dayInputs[0]).toContain('Refactor tax calculation helper');
+  expect(agy.dayInputs[0]).not.toContain('Write checkout unit tests');
 
   const db = await openDatabase();
   try {
@@ -117,7 +130,7 @@ test('runDaily captures Claude Code, Codex CLI and Antigravity sessions into one
   }
 
   // Re-running makes no AI call and creates no duplicates.
-  const callsBefore = ai.calls;
-  await runDaily({ provider: ai });
-  expect(ai.calls).toBe(callsBefore);
+  const callsBefore = ai.calls + codex.calls + agy.calls;
+  await runDaily({ setup });
+  expect(ai.calls + codex.calls + agy.calls).toBe(callsBefore);
 });

@@ -195,6 +195,27 @@ test('reports missing workspace metadata and incompatible DB schema instead of s
   expect(badSchema.unreadable).toEqual([expect.stringContaining('incompatible conversation_summaries schema')]);
 });
 
+test("evdnt's own calls are skipped without being reported, also without any workspace metadata", async () => {
+  const at = '2026-03-02T15:00:00.000Z';
+  const own = [
+    // A call made through stream-json may not be marked as typed by the user.
+    { step_index: 0, source: 'USER_API', type: 'USER_INPUT', created_at: at, content: 'You write my work log. The input is one project.\n\n<work_data>\nUser: fix the cart\n</work_data>' },
+    { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', created_at: at, content: '{"summary":"I worked.","items":[]}' },
+  ];
+  // No conversation_summaries.db at all, and no folder in the transcript.
+  writeFileSync(transcript('conv-own-call', '.gemini/antigravity-no-db'), own.map((r) => `${JSON.stringify(r)}\n`).join(''));
+  const capture = await captureSessions([source(['no-db', '~/.gemini/antigravity-no-db'])], day1);
+  expect(capture.projects).toEqual([]);
+  expect(capture.unreadable).toEqual([]);
+
+  // A prompt of the user's own that merely starts the same way is still work.
+  const mine = [{ ...own[0], source: 'USER_EXPLICIT', content: 'You write my work log. Please improve the prompt.' }, own[1]];
+  writeFileSync(transcript('conv-mine'), mine.map((r) => `${JSON.stringify(r)}\n`).join(''));
+  await writeSummariesDb([{ id: 'conv-mine', workspaces: ['/work/evdnt'] }]);
+  const work = await captureSessions([source()], day1);
+  expect(work.projects.map((p) => p.cwd)).toEqual(['/work/evdnt']);
+});
+
 test('detect returns only existing Antigravity folders', async () => {
   mkdirSync(join(home, '.gemini/antigravity-cli/brain'), { recursive: true });
   const both = source(['cli', '~/.gemini/antigravity-cli'], ['desktop', '~/.gemini/antigravity']);

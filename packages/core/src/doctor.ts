@@ -3,7 +3,7 @@ import { access, readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { eq } from 'drizzle-orm';
-import type { AiProvider } from './ai/index';
+import { aiOfTool, createAiProvider, findMainAi, type AiProvider } from './ai/index';
 import {
   addDays,
   captureSessions,
@@ -14,10 +14,11 @@ import {
   localDate,
   SUPPORTED_CAPTURE_TOOLS,
   TOOL_NAMES,
+  TOOL_ORDER,
   type ConfiguredFolder,
   type SessionTool,
 } from './capture/index';
-import { configPath, isConfigExposed, readConfig, type Config } from './config';
+import { configPath, isConfigExposed, readConfig, type AiProviderId, type Config } from './config';
 import { getHistory } from './daily/history';
 import { savedMachineName } from './daily/machine';
 import { getMeta, listMeta, metaKeys } from './daily/meta';
@@ -40,11 +41,12 @@ export interface Check {
 }
 
 export interface DoctorOptions {
-  provider: AiProvider;
+  /** One AI for every tool, as in tests. Without it, each tool's own AI is checked. */
+  provider?: AiProvider;
   nodeVersion?: string;
 }
 
-const MIN_NODE = [22, 12] as const;
+const MIN_NODE = [22, 15] as const;
 /** What Claude Code does without the setting `cleanupPeriodDays`. */
 const DEFAULT_KEEP_DAYS = 30;
 /** The time left to act before Claude Code deletes sessions that evdnt has not read. */
@@ -60,6 +62,12 @@ const skipped = (text: string): Result => ({ status: 'skipped', text });
 /** Checks the whole setup. Changes nothing, and never asks the AI anything. */
 export async function runDoctor(options: DoctorOptions): Promise<Check[]> {
   const { provider, nodeVersion = process.versions.node } = options;
+  const made = new Map<AiProviderId, AiProvider>();
+  const providerOf = (id: AiProviderId) => {
+    const found = provider ?? made.get(id) ?? createAiProvider(id);
+    made.set(id, found);
+    return found;
+  };
   const checks: Check[] = [];
   /** One check that fails in an unexpected way must not hide the others. */
   const add = async (name: string, check: () => Promise<Result | Result[]>) => {
@@ -109,7 +117,7 @@ export async function runDoctor(options: DoctorOptions): Promise<Check[]> {
     await add('Kept sessions', async () =>
       config ? checkKeptSessions(config, folders) : skipped('not checked, because of the config'),
     );
-    await add('AI', () => checkAi(provider));
+    await add('AI tools', () => checkAiTools(config, folders, providerOf));
     await add('Git email', () => checkGit(config?.emails ?? [], repos));
 
     const table = isReady ? db : undefined;
@@ -356,9 +364,8 @@ async function checkKeptSessions(config: Config, detected: ConfiguredFolder[]): 
       ),
     );
   }
-  if (results.length === 0 && detected.length > 0) {
-    results.push(ok('no automatic 30-day session cleanup for the detected tools'));
-  }
+  // Only Claude Code documents when it deletes sessions, so the other tools get no line here.
+  if (results.length === 0) return [ok('no Claude Code folder')];
   return results;
 }
 
@@ -377,22 +384,57 @@ async function checkLog(db: Database): Promise<Result> {
   return ok(`${text}. Everything since ${history.from} was looked at.`);
 }
 
-async function checkAi(provider: AiProvider): Promise<Result> {
-  const isExperimental = provider.name === 'Codex CLI' || provider.name === 'Antigravity';
-  const label = isExperimental ? `${provider.name} (experimental)` : provider.name;
-  const { status, fix = 'Run: evdnt doctor' } = await provider.check();
-  if (status === 'ready') {
-    return ok(
-      isExperimental
-        ? `${label}, installed and signed in. Report problems at ${ISSUES_URL}`
-        : `${label}, installed and signed in`,
+/**
+ * One line per tool that evdnt found, as a session folder or as an installed AI: whether evdnt reads
+ * its sessions and whether its own AI can write their entries. Then the main AI.
+ */
+async function checkAiTools(
+  config: Config | undefined,
+  folders: ConfiguredFolder[],
+  providerOf: (id: AiProviderId) => AiProvider,
+): Promise<Result[]> {
+  const detected = new Set(folders.map((f) => f.tool));
+  const results: Result[] = [];
+  const ready = new Set<AiProviderId>();
+  for (const tool of TOOL_ORDER) {
+    const id = aiOfTool(tool)!;
+    const { status, fix = 'Run: evdnt doctor' } = await providerOf(id).check();
+    const reads = detected.has(tool);
+    if (!reads && status === 'not_installed') continue;
+    const name = `${TOOL_NAMES[tool]}${EXPERIMENTAL_TOOLS.has(tool) ? ' (experimental)' : ''}`;
+    const read = reads ? 'reads its sessions' : 'no sessions found';
+    const report = EXPERIMENTAL_TOOLS.has(tool) ? ` Report problems at ${ISSUES_URL}` : '';
+    if (status === 'ready' || status === 'unknown') ready.add(id);
+    if (status === 'ready') results.push(ok(`${name}: ${read}, and writes their entries.${report}`));
+    else if (status === 'unknown') {
+      results.push(warning(`${name}: ${read}. It is installed, but does not say whether it is signed in.`, fix));
+    } else {
+      const why = status === 'not_installed' ? 'is not installed' : 'is not signed in';
+      const text = `${name}: ${read}, but cannot write their entries, because it ${why}. Its sessions are saved and wait.`;
+      results.push(reads ? problem(text, fix) : warning(text, fix));
+    }
+  }
+  if (results.length === 0) {
+    const { fix = 'Install Claude Code.' } = await providerOf('claude_code').check();
+    return [problem('no AI tool found, so evdnt saves stats only.', fix)];
+  }
+  if (!config) return results;
+  const tools = TOOL_ORDER.filter((tool) => detected.has(tool));
+  const main = await findMainAi(tools, config, providerOf);
+  if (main.kind === 'ask') {
+    results.push(
+      warning(
+        `main AI: not chosen. ${main.options.map((id) => TOOL_NAMES[id]).join(' and ')} are installed, and reports, months from commits and days with only commits need one.`,
+        'Run evdnt in a terminal to choose, or set EVDNT_AI.',
+      ),
     );
+  } else {
+    const from =
+      main.kind === 'only' ? 'the only one installed' : main.from === 'env' ? 'from EVDNT_AI' : 'from config.json';
+    const text = `main AI: ${TOOL_NAMES[main.id]} (${from}). It writes reports, and gets the entries of all tools for them.`;
+    results.push(ready.has(main.id) ? ok(text) : warning(text, `It cannot write now. Fix ${TOOL_NAMES[main.id]} first.`));
   }
-  if (status === 'not_installed') {
-    return problem(`${label} is not installed, so evdnt saves stats only.`, fix);
-  }
-  if (status === 'not_signed_in') return problem(`${label} is not signed in.`, fix);
-  return warning(`${label} is installed, but does not say whether it is signed in.`, fix);
+  return results;
 }
 
 async function checkGit(emails: string[], repos: string[]): Promise<Result[]> {

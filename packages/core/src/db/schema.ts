@@ -108,6 +108,11 @@ export const workItems = sqliteTable('work_items', {
   hidden: flag('hidden'),
   /** Written from commit messages only, because the sessions of that time are gone. */
   fromCommits: flag('from_commits'),
+  /**
+   * The AI tool whose sessions this entry was written from, by that tool's own AI. Empty for
+   * entries written from commits alone, and for older entries whose tool is not known.
+   */
+  tool: text('tool', { enum: ['claude_code', 'codex', 'antigravity', 'gemini_cli', 'cursor'] }),
   /** Fields edited by hand, which evdnt must never overwrite. */
   editedFields: stringList('edited_fields'),
   firstDate: text('first_date').notNull(),

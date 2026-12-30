@@ -25,8 +25,9 @@ export interface ServerOptions {
   webFolder?: string;
   /** Lets another evdnt on this laptop see which database this server shows. */
   databaseId?: string;
-  /** Writes reports. */
-  ai: AiProvider;
+  /** The main AI, which writes reports. Without one, writing a report says why, from `aiMissing`. */
+  ai?: AiProvider;
+  aiMissing?: string;
   /** Keeps a report and a run of evdnt on this laptop apart. */
   lock?: () => Promise<() => void>;
   /** For errors that the browser is not told about. */
@@ -74,7 +75,7 @@ export async function startServer(options: ServerOptions & { port: number }) {
 export async function createServer(options: ServerOptions): Promise<FastifyInstance> {
   const { db, webFolder, databaseId, onError = () => {} } = options;
   const editor = new Editor(db);
-  const writer = new ReportWriter(db, editor, options.ai, options.lock ?? acquireRunLock, onError);
+  const writer = new ReportWriter(db, editor, options.ai, options.lock ?? acquireRunLock, onError, options.aiMissing);
 
   const app = fastify({ forceCloseConnections: true, bodyLimit: 1024 * 1024 });
   app.setErrorHandler(errorHandler(onError));

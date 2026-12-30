@@ -34,13 +34,20 @@ const configSchema = z.object({
     .default([...DEFAULT_SOURCES]),
   /** Emails the user commits with, besides git's own user.email. */
   emails: z.array(text).default([]),
-  /** The AI that writes the summaries. */
+  /**
+   * The main AI, which writes reports, months from commits and days with commits only. The
+   * sessions of each tool are always written by that tool's own AI.
+   */
   ai: z.enum(AI_PROVIDERS).optional(),
+  /** Default session folders the user said no to, so evdnt does not ask about them again. */
+  declinedFolders: z.array(text).default([]),
 });
 
 export type Config = z.infer<typeof configSchema> & {
   /** Whether `sources` was explicitly listed in config.json (as opposed to built-in defaults). */
   hasCustomSources?: boolean;
+  /** Where `ai` comes from, when it is set. EVDNT_AI wins over config.json. */
+  aiFrom?: 'env' | 'config';
 };
 type RawConfig = Record<string, unknown>;
 
@@ -58,7 +65,49 @@ export async function readConfig(): Promise<Config> {
       `EVDNT_AI has a value evdnt does not support yet. Set it to ${AI_PROVIDERS.join(', ')}, or unset it.`,
     );
   }
-  return { ...config, ai: ai.data ?? config.ai, hasCustomSources: raw.sources !== undefined };
+  const aiFrom = ai.data ? 'env' : config.ai ? 'config' : undefined;
+  return { ...config, ai: ai.data ?? config.ai, aiFrom, hasCustomSources: raw.sources !== undefined };
+}
+
+/** Saves the main AI in config.json. */
+export async function setMainAi(id: AiProviderId): Promise<void> {
+  const { raw } = await readFileConfig();
+  await writeConfig({ ...raw, ai: id });
+}
+
+/**
+ * Default folders of supported tools that exist on this laptop, but are not in a `sources` list the
+ * user wrote, and were not declined before. Without such a list, all defaults are read already.
+ */
+export async function unlistedDefaultFolders(): Promise<ConfiguredFolder[]> {
+  const { raw, config } = await readFileConfig();
+  if (raw.sources === undefined) return [];
+  const declined = await Promise.all(config.declinedFolders.map((p) => realFolder(p)));
+  const found: ConfiguredFolder[] = [];
+  for (const def of DEFAULT_SOURCES) {
+    if ((await detectFolderTool(expandHome(def.path))) !== def.tool) continue;
+    if ((await indexOfFolder(config.sources, def.path, def.tool)) !== -1) continue;
+    if (declined.includes(await realFolder(def.path))) continue;
+    found.push({ ...def });
+  }
+  return found;
+}
+
+/** Adds a default folder to the `sources` list, or remembers that the user does not want it. */
+export async function answerDefaultFolder(folder: ConfiguredFolder, isWanted: boolean): Promise<void> {
+  const { raw, config } = await readFileConfig();
+  if (isWanted) {
+    if ((await indexOfFolder(config.sources, folder.path, folder.tool)) !== -1) return;
+    await writeConfig({ ...raw, sources: [...config.sources, { ...folder }] });
+  } else {
+    if (config.declinedFolders.includes(folder.path)) return;
+    await writeConfig({ ...raw, declinedFolders: [...config.declinedFolders, folder.path] });
+  }
+}
+
+async function realFolder(path: string): Promise<string> {
+  const full = resolve(expandHome(path.trim()));
+  return realpath(full).catch(() => full);
 }
 
 async function readFileConfig(): Promise<{ raw: RawConfig; config: z.infer<typeof configSchema> }> {

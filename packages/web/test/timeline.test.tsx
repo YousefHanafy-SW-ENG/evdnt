@@ -28,6 +28,7 @@ const newItem = (id: string, title: string): WorkItem => ({
   usedInInterview: false,
   hidden: false,
   fromCommits: false,
+  tool: null,
   editedFields: [],
   firstDate: '2026-12-02',
   lastDate: '2026-12-02',
@@ -151,6 +152,16 @@ test('entries from commits come after the days', async () => {
   expect(headings.slice(0, 2)).toEqual(['Wednesday 2 December', 'Earlier in December, from commits']);
   const rows = screen.getAllByRole('link').filter((link) => link.id.startsWith('entry-'));
   expect(rows.map((row) => row.id)).toEqual(['entry-a', 'entry-c']);
+});
+
+test('each entry names its tool, and all tools are listed together', async () => {
+  items = [{ ...newItem('a', 'Cart'), tool: 'claude_code' }, { ...newItem('b', 'Login'), tool: 'codex' }];
+  open();
+  expect(await screen.findByText('shop, bug fix, Codex CLI')).toBeTruthy();
+  expect(screen.getAllByText('shop, bug fix, Claude Code').length).toBeGreaterThan(0);
+  const rows = screen.getAllByRole('link').filter((link) => link.id.startsWith('entry-'));
+  expect(rows.map((row) => row.id)).toEqual(['entry-a', 'entry-b']);
+  expect(screen.queryByRole('navigation', { name: 'Filter by tool' })).toBeNull();
 });
 
 test('older months appear by themselves while evdnt adds them', async () => {

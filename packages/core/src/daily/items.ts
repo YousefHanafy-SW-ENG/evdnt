@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import type { ItemText } from '../ai/index';
 import type { Database } from '../db/client';
 import { days, workItems } from '../db/schema';
+import type { DayPart } from './inputs';
 import { listMeta, metaKeys, type Transaction } from './meta';
 
 export type WorkItem = typeof workItems.$inferSelect;
@@ -66,13 +67,20 @@ export interface ItemsBeforeDay {
 export const isTouched = (item: WorkItem) =>
   item.star || item.usedInInterview || item.hidden || item.editedFields.length > 0;
 
-/** The project's work items as if the given day had not been summarized yet. */
+/**
+ * The project's work items of one part as if the given day had not been summarized yet. A part only
+ * sees the entries of its own tool, so one tool's text never reaches another tool's AI. The
+ * `commits` part sees the entries without a tool.
+ */
 export async function itemsBeforeDay(
   db: Database | Transaction,
   projectId: string,
   date: string,
+  part: DayPart,
 ): Promise<ItemsBeforeDay> {
-  const rows = await db.select().from(workItems).where(eq(workItems.projectId, projectId));
+  const tool = part === 'commits' ? null : part;
+  const all = await db.select().from(workItems).where(eq(workItems.projectId, projectId));
+  const rows = all.filter((row) => (row.tool ?? null) === tool);
   const [day] = await db
     .select({ id: days.id })
     .from(days)

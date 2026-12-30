@@ -1,11 +1,13 @@
 import {
   experimentalNotice,
   isFirstRun,
-  resolveAiProvider,
   runDaily,
+  singleAi,
   type AiProvider,
+  type AiSetup,
   type DailyEvent,
 } from '@evdnt/core';
+import { prepareAi } from './ai-setup';
 import { openDashboard } from './dashboard';
 import { confirmStart, terminal, type Start, type Terminal } from './first-run';
 import { createProgress, type Progress } from './progress';
@@ -16,13 +18,17 @@ export async function runEvdnt(
   { days, yes = false, open = true }: { days?: number; yes?: boolean; open?: boolean },
   provider?: AiProvider,
   user: Terminal = terminal,
-  showDashboard: (print: (line: string) => void, ai: AiProvider) => Promise<void> = openDashboard,
+  showDashboard: (print: (line: string) => void, setup: AiSetup) => Promise<void> = openDashboard,
 ): Promise<void> {
   try {
-    const ai = provider ?? (await resolveAiProvider());
+    const ai = provider ? singleAi(provider) : await prepareAi(user);
     // The first run says who writes the summaries in its question; later runs say it here.
-    const line = providerLine(ai);
-    if (line && !(await isFirstRun())) console.error(line);
+    if (!(await isFirstRun())) {
+      for (const writer of ai.all()) {
+        const line = providerLine(writer);
+        if (line) console.error(line);
+      }
+    }
     const start = await confirmStart({ days, yes }, ai, user);
     if (!start) return;
     // Without a terminal, such as in a script, nobody could press Ctrl+C.
@@ -54,7 +60,7 @@ export function providerLine(ai: AiProvider): string | undefined {
 /** Returns false after an error that stopped the whole run. */
 async function saveWork(
   options: Start,
-  provider: AiProvider,
+  setup: AiSetup,
   onReady: (progress: Progress) => void,
 ): Promise<boolean> {
   const start = Date.now();
@@ -62,7 +68,7 @@ async function saveWork(
   const onInterrupt = () => {
     progress.stop();
     console.error('Stopped. The days listed above are saved; the next run does the rest.');
-    provider.stop?.();
+    for (const ai of setup.all()) ai.stop?.();
     // A transaction that is still open is never committed, so no day is half saved.
     process.exit(130);
   };
@@ -80,17 +86,19 @@ async function saveWork(
     else progress.around(() => dayLines(event).forEach((line) => console.log(line)));
   };
   try {
-    const result = await runDaily({ provider, ...options, onEvent });
+    const result = await runDaily({ setup, ...options, onEvent });
     const { finished, unfinished, months, waiting, reports, aiProblem } = result;
     progress.stop();
-    const calls = `${plural(provider.calls, 'AI call')}, ${duration(Date.now() - start)}`;
+    const callCount = setup.all().reduce((sum, ai) => sum + ai.calls, 0);
+    const calls = `${plural(callCount, 'AI call')}, ${duration(Date.now() - start)}`;
     if (finished + unfinished + months + waiting === 0) {
       const what = reports > 0 ? `\nNo new work, but wrote ${plural(reports, 'report')}.` : 'Nothing new since the last run.';
       console.log(`${what} ${calls}.`);
       return true;
     }
     if (aiProblem === 'not_installed') {
-      const { fix } = await provider.check();
+      const missing = setup.all().find((ai) => result.stopped.some((s) => s.name === ai.name));
+      const { fix } = (await missing?.check()) ?? {};
       console.log(`\nNo AI found, so only the stats were saved. ${fix ?? ''}`.trimEnd());
       console.log('The next run then writes the missing summaries.');
       return true;
@@ -115,7 +123,10 @@ async function saveWork(
 }
 
 export function dayLines(day: Extract<DailyEvent, { type: 'day' }>): string[] {
-  const start = `${day.date}  ${clean(day.project)}`;
+  // A warning said once already that this AI stopped.
+  if (day.waiting) return [];
+  const tool = day.tool && day.tool !== 'Claude Code' ? `  [${day.tool}]` : '';
+  const start = `${day.date}  ${clean(day.project)}${tool}`;
   if (day.unfinished) return [`${start}  unfinished, evdnt will try again next run: ${day.unfinished}`];
   if (day.items.length === 0) return [`${start}  no work items`];
   return day.items.map(

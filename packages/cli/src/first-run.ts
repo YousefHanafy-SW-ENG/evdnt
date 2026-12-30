@@ -9,6 +9,8 @@ import {
   shortenHome,
   TOOL_NAMES,
   type AiProvider,
+  type AiSetup,
+  type AiStatus,
   type Estimate,
   type SessionTool,
 } from '@evdnt/core';
@@ -60,7 +62,7 @@ export interface Start {
  */
 export async function confirmStart(
   { days, yes }: { days?: number; yes: boolean },
-  provider: AiProvider,
+  setup: AiSetup,
   user: Terminal,
 ): Promise<Start | undefined> {
   const isFirst = await isFirstRun();
@@ -72,8 +74,19 @@ export async function confirmStart(
 
   const progress = createProgress();
   progress.show('Looking for your work');
-  const [found, ai] = await Promise.all([previewHistory(Math.max(days ?? 0, HISTORY_DAYS)), provider.check()]).finally(
-    () => progress.stop(),
+  const found = await previewHistory(Math.max(days ?? 0, HISTORY_DAYS)).catch((error: unknown) => {
+    progress.stop();
+    throw error;
+  });
+  const tools = [...new Set(found.folders.map((f) => f.tool))];
+  const writers = new Map<AiProvider, SessionTool[]>();
+  for (const tool of tools) {
+    const ai = setup.writer(tool);
+    if (ai) writers.set(ai, [...(writers.get(ai) ?? []), tool]);
+  }
+  const asked = [...new Set([...writers.keys(), ...(setup.main ? [setup.main] : [])])];
+  const statuses = new Map(
+    await Promise.all(asked.map(async (ai) => [ai, await ai.check()] as const)).finally(() => progress.stop()),
   );
   if (found.folders.length === 0) {
     // With a log, the run itself says that the folder is missing.
@@ -95,21 +108,28 @@ export async function confirmStart(
     .join(', ');
   const missing = isFirst ? '' : ' with work that is not in your log yet';
   console.log(`Found ${plural(all.projects, 'project')}${missing}, from ${from}.`);
-  const experimental = experimentalNotice([
-    ...found.folders.map((f) => f.tool),
-    ...(provider.name === 'Codex CLI' ? (['codex'] as const) : []),
-    ...(provider.name === 'Antigravity' ? (['antigravity'] as const) : []),
-  ]);
+  const mainTool = setup.main && tools.find((tool) => setup.writer(tool) === setup.main);
+  const experimental = experimentalNotice([...tools, ...(mainTool ? [mainTool] : [])]);
   if (experimental) console.log(`Note: ${experimental}`);
   const fromCommits = all.months > 0 ? ' Time without sessions is filled in from your git commits.' : '';
   if (found.oldestSession) console.log(`The oldest session is from ${found.oldestSession}.${fromCommits}`);
-  const hasAi = ai.status !== 'not_installed' && ai.status !== 'not_signed_in';
-  if (hasAi) {
-    console.log(`Secrets are removed, then your own ${provider.name} reads the text and writes the summaries.`);
+  const canWrite = (status: AiStatus | undefined) =>
+    status !== undefined && status.status !== 'not_installed' && status.status !== 'not_signed_in';
+  const hasAi = asked.some((ai) => canWrite(statuses.get(ai)));
+  const only = writers.size === 1 && (!setup.main || writers.has(setup.main)) ? [...writers.keys()][0] : undefined;
+  if (only || writers.size === 0) {
+    const provider = only ?? setup.main;
+    const ai = provider && statuses.get(provider);
+    if (provider && canWrite(ai)) {
+      console.log(`Secrets are removed, then your own ${provider.name} reads the text and writes the summaries.`);
+    } else {
+      const name = provider?.name ?? 'an AI tool';
+      const what = !ai || ai.status === 'not_installed' ? 'No AI found' : `${name} is not signed in`;
+      console.log(`${what}, so evdnt saves only stats for now, with secrets removed. This takes a few seconds.`);
+      console.log(`To get summaries: ${ai?.fix ?? ''} The next evdnt then lets your own ${name} write them.`.replace('  ', ' '));
+    }
   } else {
-    const what = ai.status === 'not_installed' ? 'No AI found' : `${provider.name} is not signed in`;
-    console.log(`${what}, so evdnt saves only stats for now, with secrets removed. This takes a few seconds.`);
-    console.log(`To get summaries: ${ai.fix} The next evdnt then lets your own ${provider.name} write them.`);
+    for (const line of aiLines(writers, statuses, setup)) console.log(line);
   }
   if (!isFirst) console.log('Days that are in your log stay as they are.');
 
@@ -139,6 +159,35 @@ export async function confirmStart(
   }
   if (isFirst) await saveFolders(found.folders);
   return { history };
+}
+
+/** Which AI reads which sessions, and which one writes the reports. */
+export function aiLines(
+  writers: Map<AiProvider, SessionTool[]>,
+  statuses: Map<AiProvider, AiStatus>,
+  setup: AiSetup,
+): string[] {
+  const lines: string[] = [];
+  const ready: string[] = [];
+  for (const [ai, tools] of writers) {
+    const names = tools.map((tool) => TOOL_NAMES[tool]).join(' and ');
+    const status = statuses.get(ai)?.status;
+    if (status === 'not_installed' || status === 'not_signed_in') {
+      const what = status === 'not_installed' ? 'is not installed' : 'is not signed in';
+      lines.push(`${ai.name} ${what}, so its sessions are saved without text until then. ${statuses.get(ai)?.fix ?? ''}`.trimEnd());
+    } else {
+      ready.push(`${names} sessions by ${ai.name}`);
+    }
+  }
+  if (ready.length > 0) {
+    lines.unshift(`Secrets are removed, then each tool's own AI reads only its own sessions: ${ready.join(', ')}.`);
+  }
+  if (setup.main) {
+    lines.push(`Reports are written by your main AI, ${setup.main.name}, which gets the entries of all your tools.`);
+  } else if (setup.mainMissing) {
+    lines.push(setup.mainMissing);
+  }
+  return lines;
 }
 
 async function choose(user: Terminal, choices: { days: number }[]): Promise<number | undefined> {

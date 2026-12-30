@@ -9,11 +9,12 @@ import {
   periodName,
   periodStart,
   reportMarkdown,
-  resolveAiProvider,
   saveReport,
   type AiProvider,
   type ReportPeriod,
 } from '@evdnt/core';
+import { prepareAi } from './ai-setup';
+import { terminal } from './first-run';
 import { createProgress } from './progress';
 import { duration } from './run';
 import { fail, plural } from './text';
@@ -43,7 +44,9 @@ export async function reportCommand(
         console.error('! There is new or changed work since this report was written. Regenerate it in the dashboard.');
       }
       if (!saved) {
-        const ai = provider ?? (await resolveAiProvider());
+        const setup = provider ? undefined : await prepareAi(terminal, { offerFolders: false });
+        const ai = provider ?? setup?.main;
+        if (!ai) throw new Error(setup?.mainMissing ?? 'There is no main AI to write the report.');
         const start = Date.now();
         const progress = createProgress();
         const release = await acquireRunLock();

@@ -1,7 +1,6 @@
 import {
   addEmail,
   addFolder,
-  resolveAiProvider,
   runDoctor,
   type AiProvider,
   type Check,
@@ -40,8 +39,7 @@ const LABELS = { ok: 'OK', warning: 'WARNING', problem: 'PROBLEM', skipped: 'SKI
 
 /** `evdnt doctor` */
 export async function doctorCommand(provider?: AiProvider): Promise<void> {
-  const ai = provider ?? (await resolveAiProvider(undefined, { ignoreConfigError: true }));
-  const checks = await runDoctor({ provider: ai });
+  const checks = await runDoctor({ provider });
   for (const check of checks) console.log(checkLine(check));
   const count = (status: Check['status']) => checks.filter((c) => c.status === status).length;
   const problems = count('problem');

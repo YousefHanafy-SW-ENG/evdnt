@@ -1,12 +1,12 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import type { CommitItem, ItemText } from '../ai/index';
-import { localDate } from '../capture/index';
+import { localDate, TOOL_ORDER } from '../capture/index';
 import type { Database } from '../db/client';
 import { commits, days, sessions, workItems } from '../db/schema';
 import type { CommitMonth } from './history';
-import type { DayInput } from './inputs';
+import { savedHashOf, type DayInput, type DayPart } from './inputs';
 import { isTouched, itemsBeforeDay, toColumns, toText, uneditedColumns, type Snapshot } from './items';
-import { deleteMeta, getMeta, metaKeys, setMeta, type Transaction } from './meta';
+import { deleteMeta, listMeta, metaKeys, setMeta, type Transaction } from './meta';
 import { parseParts } from './session-parts';
 
 export interface DayText {
@@ -24,8 +24,8 @@ export interface SavedItem {
 }
 
 /**
- * Saves one project day in one transaction. Without text, only the sessions, commits and day are
- * saved, older text stays, and the day is marked unfinished for the given reason.
+ * Saves one part of a project day in one transaction. Without text, only the sessions, commits and
+ * day are saved, older text stays, and the part is marked unfinished for the given reason.
  */
 export async function saveDay(
   db: Database,
@@ -33,21 +33,23 @@ export async function saveDay(
   outcome: { text: DayText } | { unfinished: string },
   machine: string,
 ): Promise<SavedItem[]> {
-  const { project, date } = input;
+  const { project, date, part } = input;
   return db.transaction(async (tx) => {
     // The run lock prevents this, unless two evdnt folders share one database file.
-    if ((await getMeta(tx, metaKeys.saved(date, project.id))) !== input.savedHash) {
+    if ((await savedHashOf(tx, date, project.id, part)) !== input.savedHash) {
       throw new Error('another evdnt saved this day at the same time');
     }
     await saveSessions(tx, input, machine);
     await saveCommits(tx, input);
     await tx.insert(days).values({ date, projectId: project.id }).onConflictDoNothing();
     if ('unfinished' in outcome) {
-      await setMeta(tx, metaKeys.unfinished(date, project.id), outcome.unfinished);
+      await setMeta(tx, metaKeys.unfinished(date, project.id, part), outcome.unfinished);
       return [];
     }
     const saved = await saveText(tx, input, outcome.text);
-    await setMeta(tx, metaKeys.saved(date, project.id), input.hash);
+    await setMeta(tx, metaKeys.saved(date, project.id, part), input.hash);
+    await deleteMeta(tx, metaKeys.unfinished(date, project.id, part));
+    // A mark from before parts is answered by the first part that is written.
     await deleteMeta(tx, metaKeys.unfinished(date, project.id));
     return saved;
   });
@@ -119,14 +121,37 @@ async function saveCommits(tx: Transaction, { newCommits, project }: Pick<DayInp
     .onConflictDoNothing();
 }
 
-async function saveText(tx: Transaction, input: DayInput, text: DayText): Promise<SavedItem[]> {
-  const { project, date } = input;
+/** The tool saved on the entries of a part. */
+export const toolOfPart = (part: DayPart) => (part === 'commits' ? null : part);
+
+/** The day's summary is the summaries of its parts, one paragraph each, in the order of TOOL_ORDER. */
+async function saveSummary(tx: Transaction, input: DayInput, summary: string) {
+  const { project, date, part } = input;
+  const key = metaKeys.partSummary(date, project.id, part);
+  if (summary) await setMeta(tx, key, summary);
+  else await deleteMeta(tx, key);
+  const parts = await listMeta(tx, metaKeys.partSummary(date, project.id, ''));
+  const order: string[] = [...TOOL_ORDER, 'commits'];
+  const rank = (key: string) => {
+    const index = order.indexOf(key.split(':')[3] ?? '');
+    return index === -1 ? order.length : index;
+  };
+  const text = [...parts]
+    .sort(([a], [b]) => rank(a) - rank(b))
+    .map(([, value]) => value)
+    .join('\n\n');
   const isDay = and(eq(days.date, date), eq(days.projectId, project.id));
-  await tx.update(days).set({ summaryMd: text.summary }).where(isDay);
+  await tx.update(days).set({ summaryMd: text }).where(isDay);
+}
+
+async function saveText(tx: Transaction, input: DayInput, text: DayText): Promise<SavedItem[]> {
+  const { project, date, part } = input;
+  const isDay = and(eq(days.date, date), eq(days.projectId, project.id));
+  await saveSummary(tx, input, text.summary);
   const [day] = await tx.select().from(days).where(isDay);
 
   // Read again: the user may have edited or starred something while the AI was writing.
-  const { replaced, kept, rewound } = await itemsBeforeDay(tx, project.id, date);
+  const { replaced, kept, rewound } = await itemsBeforeDay(tx, project.id, date, part);
   if (replaced.length > 0) {
     const ids = replaced.map((item) => item.id);
     await tx.delete(workItems).where(inArray(workItems.id, ids));
@@ -178,6 +203,7 @@ async function saveText(tx: Transaction, input: DayInput, text: DayText): Promis
       dayId: day!.id,
       firstDate: date,
       lastDate: date,
+      tool: toolOfPart(part),
     });
     saved.push({ title: item.title, type: item.type, isUpdate: false });
   }
@@ -185,7 +211,8 @@ async function saveText(tx: Transaction, input: DayInput, text: DayText): Promis
   // Every session of this day moved to another project.
   if (input.sessions.length === 0 && input.commits.length === 0) {
     const [left] = await tx.select().from(workItems).where(eq(workItems.dayId, day!.id)).limit(1);
-    if (!left) await tx.delete(days).where(isDay);
+    const summaries = await listMeta(tx, metaKeys.partSummary(date, project.id, ''));
+    if (!left && summaries.size === 0) await tx.delete(days).where(isDay);
   }
   return saved;
 }

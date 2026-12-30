@@ -41,12 +41,17 @@ export interface WorkItem {
   hidden: boolean;
   /** Written from commit messages only. The interview story and question are then empty. */
   fromCommits: boolean;
+  /** The AI tool whose sessions this entry was written from. Null when it came from commits alone, or is older than this field. */
+  tool: ItemTool | null;
   /** Fields edited by hand, which evdnt never overwrites. */
   editedFields: string[];
   firstDate: string;
   lastDate: string;
   updatedAt: string;
 }
+
+/** A tool whose sessions evdnt reads. */
+export type ItemTool = 'claude_code' | 'codex' | 'antigravity' | 'gemini_cli' | 'cursor';
 
 export interface DayProject {
   project: ProjectRef;
@@ -244,6 +249,8 @@ export type ErrorCode =
   | 'busy'
   /** The report has edits, and replacing them was not confirmed. */
   | 'edited'
+  /** There is no main AI to write reports with. */
+  | 'no_ai'
   | 'internal';
 
 /** Every reply that is not 2xx. The message is a full sentence for the user. */

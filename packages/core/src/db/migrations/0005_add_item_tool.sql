@@ -1,0 +1,2 @@
+ALTER TABLE `work_items` ADD `tool` text;--> statement-breakpoint
+UPDATE `work_items` SET `tool` = 'claude_code' WHERE `from_commits` = 0 AND EXISTS (SELECT 1 FROM `days` JOIN `sessions` ON json_extract(`sessions`.`extract_text`, '$."' || `days`.`date` || '".projectId') = `days`.`project_id` WHERE `days`.`id` = `work_items`.`day_id`) AND NOT EXISTS (SELECT 1 FROM `days` JOIN `sessions` ON json_extract(`sessions`.`extract_text`, '$."' || `days`.`date` || '".projectId') = `days`.`project_id` WHERE `days`.`id` = `work_items`.`day_id` AND `sessions`.`source` <> 'claude_code');

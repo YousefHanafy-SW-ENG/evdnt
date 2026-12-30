@@ -37,13 +37,13 @@ test('all is well after a run, and no AI call is made', async () => {
   const calls = ai.calls;
   const checks = await doctor();
   expect(bad(checks)).toEqual([]);
-  expect(checks.map((c) => c.name)).toEqual([
+  expect([...new Set(checks.map((c) => c.name))]).toEqual([
     'Node.js',
     'Config',
     'Database',
     'Sessions',
     'Kept sessions',
-    'AI',
+    'AI tools',
     'Git email',
     'Unfinished days',
     'Log',
@@ -59,7 +59,7 @@ test('changes nothing before the first run', async () => {
 });
 
 test('an old Node.js', async () => {
-  expect(await only('Node.js', { nodeVersion: '22.11.0' })).toMatch(/^problem: .*22\.12.*nodejs\.org/);
+  expect(await only('Node.js', { nodeVersion: '22.14.0' })).toMatch(/^problem: .*22\.15.*nodejs\.org/);
   expect(await only('Node.js', { nodeVersion: '23.0.0' })).toMatch(/^ok/);
 });
 
@@ -116,11 +116,32 @@ test('session folders', async () => {
   ]);
 });
 
-test('AI', async () => {
+test('AI tools', async () => {
+  const tools = async () =>
+    (await doctor()).filter((c) => c.name === 'AI tools').map((c) => `${c.status}: ${c.text} ${c.fix ?? ''}`.trim());
   ai.status = { status: 'not_installed', fix: 'Install it.' };
-  expect(await only('AI')).toBe('problem: mock is not installed, so evdnt saves stats only. Install it.');
+  expect(await tools()).toEqual([
+    'problem: Claude Code: reads its sessions, but cannot write their entries, because it is not installed. Its sessions are saved and wait. Install it.',
+    'warning: main AI: Claude Code (the only one installed). It writes reports, and gets the entries of all tools for them. It cannot write now. Fix Claude Code first.',
+  ]);
   ai.status = { status: 'not_signed_in', fix: 'Sign in.' };
-  expect(await only('AI')).toBe('problem: mock is not signed in. Sign in.');
+  expect((await tools())[0]).toBe(
+    'problem: Claude Code: reads its sessions, but cannot write their entries, because it is not signed in. Its sessions are saved and wait. Sign in.',
+  );
+  ai.status = { status: 'ready' };
+  expect(await tools()).toEqual([
+    'ok: Claude Code: reads its sessions, and writes their entries.',
+    expect.stringMatching(/^ok: Codex CLI \(experimental\): no sessions found, and writes their entries\. Report problems at /),
+    expect.stringMatching(/^ok: Antigravity \(experimental\): no sessions found, and writes their entries\./),
+    'ok: main AI: Claude Code (the only one installed). It writes reports, and gets the entries of all tools for them.',
+  ]);
+});
+
+test('without any AI tool it says so once', async () => {
+  home.remove();
+  home = createHome();
+  ai.status = { status: 'not_installed', fix: 'Install it.' };
+  expect(await only('AI tools')).toBe('problem: no AI tool found, so evdnt saves stats only. Install it.');
 });
 
 describe('git email', () => {
