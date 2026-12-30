@@ -1,6 +1,5 @@
 import {
   appendFileSync,
-  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -15,6 +14,12 @@ import { fileURLToPath } from 'node:url';
 import * as zlib from 'node:zlib';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { captureDays, captureSessions, CodexSource, dayWindow } from '../src/index';
+
+/**
+ * Writes a new file rather than copying: on macOS a copy keeps the fixture's creation time, and
+ * sessions are ordered by it, so a fresh clone would give every fixture the same time.
+ */
+const copyFixture = (from: string, to: string) => writeFileSync(to, readFileSync(from));
 
 const fixtures = fileURLToPath(new URL('./fixtures', import.meta.url));
 const day1 = dayWindowIn('2026-03-02');
@@ -54,7 +59,7 @@ const source = (...folders: [label: string, path: string][]) =>
   );
 
 test('keeps only prompts, replies, commands and files touched, in order (paginated)', async () => {
-  copyFileSync(join(fixtures, 'codex/paginated.jsonl'), rollout('rollout-1.jsonl'));
+  copyFixture(join(fixtures, 'codex/paginated.jsonl'), rollout('rollout-1.jsonl'));
   const { projects } = await captureSessions([source()], day1);
   expect(projects).toHaveLength(1);
   const [session] = projects[0]!.sessions;
@@ -80,7 +85,7 @@ test('keeps only prompts, replies, commands and files touched, in order (paginat
 });
 
 test('reads the legacy Codex rollout format', async () => {
-  copyFileSync(join(fixtures, 'codex/legacy.jsonl'), rollout('rollout-legacy.jsonl'));
+  copyFixture(join(fixtures, 'codex/legacy.jsonl'), rollout('rollout-legacy.jsonl'));
   const { projects } = await captureSessions([source()], day1);
   expect(projects).toHaveLength(1);
   const [session] = projects[0]!.sessions;
@@ -101,7 +106,7 @@ test('reads the legacy Codex rollout format', async () => {
 });
 
 test('deduplicates transitional rollouts that emit both legacy and item_completed messages', async () => {
-  copyFileSync(join(fixtures, 'codex/transitional.jsonl'), rollout('rollout-mixed.jsonl'));
+  copyFixture(join(fixtures, 'codex/transitional.jsonl'), rollout('rollout-mixed.jsonl'));
   const { projects } = await captureSessions([source()], day1);
   expect(projects).toHaveLength(1);
   const [session] = projects[0]!.sessions;
@@ -111,8 +116,24 @@ test('deduplicates transitional rollouts that emit both legacy and item_complete
   );
 });
 
+test('the same prompt sent twice within seconds counts twice', async () => {
+  const row = (at: string, type: string, payload: object) =>
+    JSON.stringify({ timestamp: `2026-03-02T16:00:${at}.000Z`, type, payload });
+  writeFileSync(
+    rollout('rollout-repeat.jsonl'),
+    [
+      row('00', 'session_meta', { id: 'codex-repeat', cwd: '/work/bakery-site' }),
+      row('01', 'event_msg', { type: 'user_message', message: 'continue' }),
+      row('02', 'event_msg', { type: 'agent_message', message: 'Done with step one.' }),
+      row('03', 'event_msg', { type: 'user_message', message: 'continue' }),
+    ].join('\n') + '\n',
+  );
+  const { projects } = await captureSessions([source()], day1);
+  expect(projects[0]!.sessions[0]!.promptCount).toBe(2);
+});
+
 test('reads the bundled codex-session.jsonl sample', async () => {
-  copyFileSync(join(fixtures, 'codex-session.jsonl'), rollout('rollout-sample.jsonl', '.codex', '2026/12/23'));
+  copyFixture(join(fixtures, 'codex-session.jsonl'), rollout('rollout-sample.jsonl', '.codex', '2026/12/23'));
   const window = { start: new Date('2026-12-22T00:00:00Z'), end: new Date('2026-12-24T00:00:00Z') };
   const { projects } = await captureSessions([source()], window);
   expect(projects).toHaveLength(1);
@@ -129,7 +150,7 @@ test('reads the bundled codex-session.jsonl sample', async () => {
 });
 
 test('splits a session over two local days without counting anything twice', async () => {
-  copyFileSync(join(fixtures, 'codex/paginated.jsonl'), rollout('rollout-1.jsonl'));
+  copyFixture(join(fixtures, 'codex/paginated.jsonl'), rollout('rollout-1.jsonl'));
   const { days } = await captureDays([source()], { start: day1.start, end: day2.end });
   expect([...days.keys()].sort()).toEqual(['2026-03-02', '2026-03-03']);
   expect(days.get('2026-03-02')![0]!.promptCount).toBe(2);
@@ -191,11 +212,11 @@ test("ignores subagent rollouts and evdnt's own AI calls", async () => {
 
 test('counts broken lines, skips stale files, and deduplicates symlinks', async () => {
   const file = rollout('rollout-1.jsonl');
-  copyFileSync(join(fixtures, 'codex/paginated.jsonl'), file);
+  copyFixture(join(fixtures, 'codex/paginated.jsonl'), file);
   appendFileSync(file, 'not json\nnull\n[1,2]\n');
 
   const stale = rollout('stale.jsonl');
-  copyFileSync(join(fixtures, 'codex/legacy.jsonl'), stale);
+  copyFixture(join(fixtures, 'codex/legacy.jsonl'), stale);
   const old = new Date('2026-03-01T12:00:00Z');
   utimesSync(stale, old, old);
 

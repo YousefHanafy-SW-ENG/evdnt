@@ -1,4 +1,11 @@
-import { resolveAiProvider, runDaily, type AiProvider, type DailyEvent } from '@evdnt/core';
+import {
+  experimentalNotice,
+  isFirstRun,
+  resolveAiProvider,
+  runDaily,
+  type AiProvider,
+  type DailyEvent,
+} from '@evdnt/core';
 import { openDashboard } from './dashboard';
 import { confirmStart, terminal, type Start, type Terminal } from './first-run';
 import { createProgress, type Progress } from './progress';
@@ -9,10 +16,13 @@ export async function runEvdnt(
   { days, yes = false, open = true }: { days?: number; yes?: boolean; open?: boolean },
   provider?: AiProvider,
   user: Terminal = terminal,
-  showDashboard: (print: (line: string) => void) => Promise<void> = openDashboard,
+  showDashboard: (print: (line: string) => void, ai: AiProvider) => Promise<void> = openDashboard,
 ): Promise<void> {
   try {
     const ai = provider ?? (await resolveAiProvider());
+    // The first run says who writes the summaries in its question; later runs say it here.
+    const line = providerLine(ai);
+    if (line && !(await isFirstRun())) console.error(line);
     const start = await confirmStart({ days, yes }, ai, user);
     if (!start) return;
     // Without a terminal, such as in a script, nobody could press Ctrl+C.
@@ -23,15 +33,22 @@ export async function runEvdnt(
       const print = (line: string) => progress.around(() => console.log(line));
       print('\nYour newest work is ready. evdnt goes on with older days while you look around.');
       // It runs next to the rest of the work, which must go on without it.
-      dashboard = showDashboard(print).catch(fail);
+      dashboard = showDashboard(print, ai).catch(fail);
     };
     // A failure of the AI is no reason to stop here: older work and the stats are still there.
     const isSaved = await saveWork(start, ai, onReady);
     if (dashboard) await dashboard;
-    else if (isSaved && canOpen) await showDashboard(console.log);
+    else if (isSaved && canOpen) await showDashboard(console.log, ai);
   } catch (error) {
     fail(error);
   }
+}
+
+/** Names the AI that reads the transcripts when it is an experimental one, else undefined. */
+export function providerLine(ai: AiProvider): string | undefined {
+  const tool = ai.name === 'Codex CLI' ? 'codex' : ai.name === 'Antigravity' ? 'antigravity' : undefined;
+  if (!tool) return undefined;
+  return `Summaries are written by ${ai.name}. ${experimentalNotice([tool])}`;
 }
 
 /** Returns false after an error that stopped the whole run. */

@@ -1,9 +1,9 @@
 import {
   appendFileSync,
-  copyFileSync,
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -14,6 +14,12 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { captureSessions, ClaudeCodeSource, dayWindow, localDate } from '../src/index';
+
+/**
+ * Writes a new file rather than copying: on macOS a copy keeps the fixture's creation time, and
+ * sessions are ordered by it, so a fresh clone would give every fixture the same time.
+ */
+const copyFixture = (from: string, to: string) => writeFileSync(to, readFileSync(from));
 
 const fixtures = fileURLToPath(new URL('./fixtures/claude-code', import.meta.url));
 const day1 = dayWindowIn('2026-03-02');
@@ -46,7 +52,7 @@ function transcript(name: string, folder = '.claude', project = '-work-bakery-si
 
 function addFixture(name: string, folder?: string) {
   const path = transcript(name, folder);
-  copyFileSync(join(fixtures, `${name}.jsonl`), path);
+  copyFixture(join(fixtures, `${name}.jsonl`), path);
   return path;
 }
 

@@ -20,8 +20,10 @@ export function createAiProvider(id: AiProviderId): AiProvider {
 }
 
 /**
- * Picks the AI provider from config.json / EVDNT_AI, or auto-detects the first installed tool in
- * priority order: Claude Code, Codex CLI, Antigravity.
+ * Picks the AI provider from config.json / EVDNT_AI, or else the first installed tool in the order
+ * of the provider table in docs/plan.md: Claude Code, Codex CLI, Antigravity. Installed is enough:
+ * a tool that is installed but not signed in is still chosen, so the transcripts never move to
+ * another company's AI just because a check was slow or unclear.
  */
 export async function resolveAiProvider(
   preferred?: AiProviderId,
@@ -42,11 +44,10 @@ export async function resolveAiProvider(
   }
   if (configured) return createAiProvider(configured);
 
-  const candidates = AI_PROVIDERS.map(createAiProvider);
-  const statuses = await Promise.all(candidates.map((provider) => provider.check()));
-  const ready = statuses.findIndex((s) => s.status === 'ready');
-  if (ready !== -1) return candidates[ready]!;
-  const installed = statuses.findIndex((s) => s.status !== 'not_installed');
-  if (installed !== -1) return candidates[installed]!;
-  return candidates[0]!;
+  // One at a time, so a later tool is only started when the ones before it are missing.
+  for (const id of AI_PROVIDERS) {
+    const provider = createAiProvider(id);
+    if ((await provider.check()).status !== 'not_installed') return provider;
+  }
+  return createAiProvider(AI_PROVIDERS[0]);
 }

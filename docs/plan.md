@@ -153,20 +153,23 @@ Rule: `sessions` and `commits` are never edited by hand. If you continue an old 
 
 ## AI
 
-evdnt works with any mix of AI tools and never pays for AI. It **reads** sessions from every tool it finds (Claude Code, Codex CLI, Gemini CLI, Cursor) into one timeline, and one of the providers below **writes** the summaries. It picks the first one installed, in table order; `config.json` or `EVDNT_AI` can change that. Every provider sits behind one interface: `summarize(input) → JSON`.
+evdnt works with any mix of AI tools and never pays for AI. It **reads** sessions from every tool it finds (Claude Code, Codex CLI, Antigravity, Gemini CLI, Cursor) into one timeline, and one of the providers below **writes** the summaries. It picks the first one installed, in table order (installed is enough, so the transcripts never move to another company's AI because a check was slow or unclear); `config.json` or `EVDNT_AI` can change that. Every provider sits behind one interface: `summarize(input) → JSON`.
 
 | Provider | How | Default? |
 | --- | --- | --- |
 | Claude Code | `claude -p` with JSON output, input piped on stdin; uses the person’s existing plan | First choice, when `claude` is installed |
 | Codex CLI | `codex exec` --ephemeral with --output-schema, input piped on stdin; saves no session file; uses the person’s existing plan | Second, when `codex` is installed |
-| Gemini CLI | `gemini -p` with --output-format json, input piped on stdin; uses the person’s existing login | Third, when `gemini` is installed |
+| Antigravity | `agy` with stream-json input and output, every agent tool denied, input piped on stdin; uses the person’s existing login | Third, when `agy` is installed |
+| Gemini CLI | `gemini -p` with --output-format json, input piped on stdin; uses the person’s existing login | Fourth, when `gemini` is installed |
 | API key | Anthropic, OpenAI or Gemini SDK with a small model; key stored in config | Only when a key is given to evdnt |
 | Ollama | Local model over `localhost:11434`; fully offline | Only when chosen |
 | None | Stats-only entries: projects, commits, prompt counts, no text | Fallback |
 
 **Supported and experimental tools**
 
-v1 launches with **Claude Code supported**. Codex CLI, Gemini CLI and Cursor ship as **experimental**, for reading sessions and for writing summaries.
+v1 launches with **Claude Code supported**. Codex CLI, Antigravity, Gemini CLI and Cursor ship as **experimental**, for reading sessions and for writing summaries. Codex CLI and Antigravity came in PR #1; Antigravity sits alongside Gemini CLI, not instead of it.
+
+Antigravity sessions are read from `~/.gemini/antigravity-cli` and `~/.gemini/antigravity` (`brain/<id>/.system_generated/logs/transcript.jsonl`), with the project folder from `conversation_summaries.db`, opened read-only.
 
 - When evdnt finds an experimental tool, it says so in one line, with a link to report problems.
 - If reading one fails, or finds session files but no usable sessions, evdnt says that plainly, skips the tool and finishes the rest. It never fails silently.
@@ -293,7 +296,7 @@ evdnt/
 
 | Layer | Choice |
 | --- | --- |
-| Language | TypeScript, Node 22+ |
+| Language | TypeScript, Node 22.15+ (for `node:sqlite` and zstd) |
 | CLI | commander |
 | Database | Drizzle ORM + @libsql/client (local file) |
 | Validation | Zod |

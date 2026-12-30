@@ -53,10 +53,15 @@ const MAX_WALK_DEPTH = 4;
 /** Window for deduplicating transitional rollouts that emit both legacy and item_completed events. */
 const DEDUP_WINDOW_MS = 5000;
 
+type MessageEvent = 'legacy' | 'item';
+
 interface SeenState {
   ids: Set<string>;
-  /** Last timestamp per `${sessionId}:${kind}:${text}` so mixed legacy/paginated events are not doubled. */
-  recentText: Map<string, number>;
+  /**
+   * The last unmatched message per `${sessionId}:${kind}:${text}`, and which kind of event gave it,
+   * so the legacy and item_completed copies of one message in a transitional rollout count once.
+   */
+  recentText: Map<string, { at: number; via: MessageEvent }>;
 }
 
 /** Reads Codex CLI rollout transcripts from `<folder>/sessions/` (`.jsonl` and `.jsonl.zst`). */
@@ -292,11 +297,16 @@ function markMessageSeen(
   kind: 'prompt' | 'reply',
   at: number,
   text: string,
+  via: MessageEvent,
 ): boolean {
   const key = `${sessionId}:${kind}:${text}`;
   const prev = seen.recentText.get(key);
-  if (prev !== undefined && Math.abs(at - prev) <= DEDUP_WINDOW_MS) return false;
-  seen.recentText.set(key, at);
+  // The same text from the same kind of event is a real repeat, such as "continue" sent twice.
+  if (prev !== undefined && prev.via !== via && Math.abs(at - prev.at) <= DEDUP_WINDOW_MS) {
+    seen.recentText.delete(key);
+    return false;
+  }
+  seen.recentText.set(key, { at, via });
   return true;
 }
 
@@ -321,13 +331,13 @@ function readPaginatedRow(
   const itemType = stringOf(item.type);
   if (itemType === 'UserMessage') {
     const text = cleanUserPrompt(extractContentText(item.content));
-    return text && markMessageSeen(seen, sessionId, 'prompt', at, text)
+    return text && markMessageSeen(seen, sessionId, 'prompt', at, text, 'item')
       ? [{ kind: 'prompt', at, text }]
       : [];
   }
   if (itemType === 'AgentMessage') {
     const text = extractContentText(item.content).trim();
-    return text && markMessageSeen(seen, sessionId, 'reply', at, text)
+    return text && markMessageSeen(seen, sessionId, 'reply', at, text, 'item')
       ? [{ kind: 'reply', at, text }]
       : [];
   }
@@ -366,14 +376,14 @@ function readLegacyRow(
     if (eventType === 'user_message') {
       const raw = stringOf(payload.message) || extractContentText(payload.content);
       const text = cleanUserPrompt(raw);
-      return text && markMessageSeen(seen, sessionId, 'prompt', at, text)
+      return text && markMessageSeen(seen, sessionId, 'prompt', at, text, 'legacy')
         ? [{ kind: 'prompt', at, text }]
         : [];
     }
     if (eventType === 'agent_message') {
       const raw = stringOf(payload.message) || extractContentText(payload.content);
       const text = raw.trim();
-      return text && markMessageSeen(seen, sessionId, 'reply', at, text)
+      return text && markMessageSeen(seen, sessionId, 'reply', at, text, 'legacy')
         ? [{ kind: 'reply', at, text }]
         : [];
     }

@@ -6,7 +6,7 @@ A free, open-source (MIT) CLI and web dashboard. Run `evdnt` at the end of the d
 
 ## How it works
 
-1. The CLI reads AI tool sessions (Claude Code first; Codex CLI, Gemini CLI and Cursor are experimental) and git commits.
+1. The CLI reads AI tool sessions (Claude Code first; Codex CLI and Antigravity are experimental, Gemini CLI and Cursor are planned) and git commits.
 2. It extracts the useful text, redacts it, and asks the user's own AI CLI to summarize: one call per project per day. The first run goes back up to 365 days, newest first; months without sessions are written from commits, one call per project per month.
 3. It merges and saves to SQLite (`~/.evdnt/evdnt.db`), then opens the dashboard on `localhost:4000`.
 
@@ -14,7 +14,7 @@ Main commands: `evdnt`, `evdnt doctor`. `evdnt --help` shows only these two; the
 
 ## Stack
 
-TypeScript (strict), Node 22+, pnpm workspaces. Published to npm as the single package `evdnt`.
+TypeScript (strict), Node 22.15+, pnpm workspaces. Published to npm as the single package `evdnt`.
 
 - `packages/core` (`@evdnt/core`): Drizzle schema, db client (@libsql/client), capture, redact, git, AI, merge, reports, `prompts/`. Zod for validation.
 - `packages/cli` (`evdnt`): commander. Bundles the other packages.
